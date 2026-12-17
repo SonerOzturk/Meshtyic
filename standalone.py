@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -46,15 +47,19 @@ def install_sources():
                 shutil.copyfile(adapted, destination)
 
 
-def browse(port, process):
+def announce_ready(port, process):
     address = f"http://127.0.0.1:{port}/"
     while process.poll() is None:
         try:
             with urlopen(address + "api/config", timeout=1) as reply:
                 if reply.status == 200:
-                    if endpoint := os.environ.get("MESHTYIC_BROWSER_URL_FILE"):
-                        Path(endpoint).write_text(address, encoding="ascii")
-                    webbrowser.open(address)
+                    if os.environ.get("MESHTYIC_EMBEDDED") == "1":
+                        endpoint = Path(os.environ["MESHTYIC_READY_FILE"])
+                        temporary = endpoint.with_suffix(".tmp")
+                        temporary.write_text(address, encoding="ascii")
+                        temporary.replace(endpoint)
+                    else:
+                        webbrowser.open(address)
                     return
         except OSError:
             time.sleep(0.3)
@@ -91,13 +96,23 @@ def main():
             port_socket.bind(("127.0.0.1", 0))
         port = port_socket.getsockname()[1]
     server = subprocess.Popen([str(interpreter), str(ROOT / "server.py"), "--port", str(port)])
-    Thread(target=browse, args=(port, server), daemon=True).start()
+    def terminate(signum, _):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, terminate)
     try:
+        if os.environ.get("MESHTYIC_EMBEDDED") == "1":
+            endpoint = Path(os.environ["MESHTYIC_READY_FILE"])
+            endpoint.with_suffix(".pid").write_text(str(server.pid), encoding="ascii")
+        Thread(target=announce_ready, args=(port, server), daemon=True).start()
         sys.exit(server.wait())
     except KeyboardInterrupt:
+        pass
+    finally:
         if server.poll() is None:
             server.terminate()
         server.wait()
+
 
 
 if __name__ == "__main__":

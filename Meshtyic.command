@@ -20,4 +20,7 @@ if [ ! -x "$uv" ]; then
   /usr/bin/tar -xzf "$runtime/uv.tar.gz" -C "$runtime"
   mv "$runtime/$asset/uv" "$uv"
 fi
+if [ "${MESHTYIC_EMBEDDED:-}" = '1' ]; then
+  exec "$uv" run --no-project --python 3.11 --managed-python standalone.py "$uv"
+fi
 "$uv" run --no-project --python 3.11 --managed-python standalone.py "$uv"

@@ -14,15 +14,21 @@ sys.path.insert(0, str(ROOT))
 from server import PACKAGE
 
 
-def make_launcher(go, directory, output):
+def make_launcher(zig, sdk, directory, output):
     slices = []
     alignment = 14
     offset = 8 + 20 * 2
-    for arch in ("amd64", "arm64"):
-        executable = directory / f"launcher-{arch}"
-        environment = dict(os.environ, GOOS="darwin", GOARCH=arch, CGO_ENABLED="0")
-        subprocess.run([go, "build", "-trimpath", "-ldflags=-s -w", "-o", str(executable),
-                        str(ROOT / "macos/launcher.go")], env=environment, check=True)
+    for mac_arch, zig_arch in (("x86_64", "x86_64"), ("arm64", "aarch64")):
+        executable = directory / f"launcher-{mac_arch}"
+        if zig:
+            tool = [zig, "cc", "-target", f"{zig_arch}-macos.12.0"]
+        else:
+            tool = ["xcrun", "--sdk", "macosx", "clang", "-arch", mac_arch, "-mmacosx-version-min=12.0"]
+        if sdk:
+            tool += ["-isysroot", str(sdk), "-F", str(sdk / "System/Library/Frameworks"), "-L", str(sdk / "usr/lib"), "-isystem", str(sdk / "usr/include")]
+        subprocess.run([*tool, "-fobjc-arc", "-fblocks", "-Oz", "-framework", "Cocoa",
+                        "-framework", "WebKit", "-o", str(executable),
+                        str(ROOT / "macos/launcher.m")], check=True)
         payload = executable.read_bytes()
         magic, cpu, subtype = struct.unpack_from("<III", payload)
         if magic != 0xFEEDFACF:
@@ -44,7 +50,8 @@ def make_launcher(go, directory, output):
 def main():
     parser = argparse.ArgumentParser(description="Intel ve Apple Silicon Meshtyic.app ZIP’i oluştur.")
     parser.add_argument("zip_file", type=Path)
-    parser.add_argument("--go", default="go")
+    parser.add_argument("--zig", help="Zig executable for cross-building on Linux")
+    parser.add_argument("--sdk", type=Path, help="Apple macOS SDK for cross-building")
     args = parser.parse_args()
 
     with TemporaryDirectory(dir=args.zip_file.resolve().parent) as temporary:
@@ -55,22 +62,22 @@ def main():
         resources = contents / "Resources"
         binaries.mkdir(parents=True)
         resources.mkdir()
-        make_launcher(args.go, directory, binaries / "Meshtyic")
+        make_launcher(args.zig, args.sdk, directory, binaries / "Meshtyic")
         info = {
             "CFBundlePackageType": "APPL",
             "CFBundleIdentifier": "com.meshtyic.studio",
             "CFBundleName": "Meshtyic",
             "CFBundleDisplayName": "Meshtyic",
             "CFBundleExecutable": "Meshtyic",
-            "CFBundleShortVersionString": "0.3.0",
-            "CFBundleVersion": "3",
+            "CFBundleShortVersionString": "0.4.0",
+            "CFBundleVersion": "4",
             "LSMinimumSystemVersion": "12.0",
-            "LSUIElement": True,
+            "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
         }
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         shutil.copy2(ROOT / "macos/launch.sh", resources / "launch.sh")
         for name in PACKAGE:
-            if name not in {"Meshtyic.cmd", "macos/build_app.py", "macos/launcher.go", "macos/launch.sh"}:
+            if name not in {"Meshtyic.cmd", "macos/build_app.py", "macos/launcher.m", "macos/launch.sh"}:
                 path = resources / "Payload" / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(ROOT / name, path)

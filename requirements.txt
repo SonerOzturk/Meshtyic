@@ -17,3 +17,6 @@ einops
 PyYAML
 safetensors
 trimesh
+
+omegaconf==2.3.0
+imageio>=2.31,<3

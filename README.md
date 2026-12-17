@@ -2,6 +2,17 @@
 
 Yerel 3D üretim arayüzü. Tek görsel Hunyuan3D 2.0’a, ek profil veya arka görünüm Hunyuan3D-2mv’ye gider. Karakter paftası içe aktarımı sohbetteki 1536 × 1024 pafta düzeni için hazırlanmıştır. Uygulama yalnızca geometri üretir ve GLB indirir.
 
+## Çift tıklamayla aç
+
+[GitHub Releases](https://github.com/SonerOzturk/Meshtyic/releases) sayfasından işletim sistemine uygun ZIP’i indir ve yazılabilir bir klasöre çıkar.
+
+- macOS (Intel ve Apple Silicon, macOS 12+): **Meshtyic.command** dosyasına çift tıkla.
+- Windows 10/11 x64: **Meshtyic.cmd** dosyasına çift tıkla.
+
+Başlatıcı ilk açılışta Python 3.11’i, bağımlılıkları ve motor kaynaklarını uygulama klasöründe hazırlar ve yerel arayüzü varsayılan tarayıcıda açar. İlk kurulum ve ağırlık indirmeleri internet gerektirir. Sunucu yalnızca aynı bilgisayardan erişilebilir. Uygulama açıkken başlatıcı penceresini açık tut. macOS doğrulanmamış başlatıcı uyarısı verirse Finder’da dosyaya Control-tıklayıp **Aç** seçeneğini kullan.
+
+**Yapay zekâ modeli** listesinden seçip **3D modelini indir** düğmesine bas. TripoSR tek görselden renkli GLB üretir ve yaklaşık 1,7 GB ağırlık kullanır. 2mv ve 2mv Turbo ön ve ek açıları kullanır. Ağırlıklar yerel Hugging Face önbelleğinde tutulur.
+
 ## 2017 Intel Mac kurulumu
 
 Python 3.11 ve Git gerekir. Hazırlanan paket macOS 12 veya üzerindeki Intel Python paketlerini hedefler. ZIP’i aç ve Terminal’de Forma3D klasöründe şu komutları çalıştır:
@@ -12,9 +23,9 @@ bash kur-mac.sh
 
 Tarayıcıda http://127.0.0.1:3000 adresini aç. İlk kullanım Hugging Face’ten ağırlık indirir. Hunyuan3D-2mv ağırlığı yaklaşık 4,9 GB. Ağırlık önbelleği, modeller ve bağımlılıklar için ek disk alanı gerekir. Bu Mac’te CPU üretiminin tamamlanması, RAM kullanımı ve süresi doğrulanmadı. Dengeli ayar 30 adım ve 192 geometri çözünürlüğü kullanır. Pafta yükle ile orijinal karakter görselini seçip üretimi başlat. Sonuçta toplam süre, model dosyalarını hazırlama süresi (ilk çalıştırmada indirme dahil) ve geometri süresi ayrı gösterilir.
 
-## Metinden üretim
+## Metinden 3D üretim
 
-Aynı Mac’te AUTOMATIC1111 veya Forge’un Stable Diffusion API’si 127.0.0.1:7860 adresinde çalışıyorsa sunucuyu `python server.py --local-text` ile başlat. Bu modda uygulama önce yerel API’ye metni verip bir referans üretir, ardından Hunyuan3D 2.0 ile geometriyi çıkarır. Stable Diffusion kurulumu ve ağırlıkları pakete dahil değildir. 16 GB Mac’te iki yerel modelin bellek tüketimi ve süreleri doğrulanmadı.
+**Metin** sekmesinde bir karakter veya oyuncak tarifi yaz. **Metin modelini indir** ile yerel Stable Diffusion 1.5 ağırlıklarını, **3D modelini indir** ile TripoSR veya tek görselli bir Hunyuan modelini hazırla. Sonra **3D model üret** düğmesine bas. Uygulama referans görseli ve 3D geometriyi bilgisayarda üretir. Referans görseli GLB’nin yanına `reference.png` olarak kaydedilir. CPU süresi bilgisayara ve seçilen modele bağlıdır.
 
 ## Arayüz önizlemesi
 

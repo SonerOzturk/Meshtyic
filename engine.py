@@ -1,8 +1,5 @@
-import base64
-import json
 from io import BytesIO
 from time import monotonic
-from urllib.request import Request, urlopen
 
 
 QUALITY = {
@@ -19,32 +16,29 @@ MODELS = {
 }
 
 
-def text_image(prompt):
-    body = json.dumps({
-        "prompt": prompt + ", full body, front view, isolated on plain background, entire figure in frame",
-        "steps": 20, "width": 512, "height": 512, "batch_size": 1,
-    }).encode()
-    request = Request("http://127.0.0.1:7860/sdapi/v1/txt2img", body,
-                      headers={"Content-Type": "application/json"})
-    try:
-        with urlopen(request, timeout=1800) as response:
-            image = json.load(response)["images"][0]
-        return base64.b64decode(image, validate=True)
-    except (OSError, ValueError, KeyError, IndexError) as error:
-        raise RuntimeError("Yerel Stable Diffusion API yanıt vermedi. API'nin 7860 portunda açık olduğunu kontrol et.") from error
-
-
 def generate_mesh(inputs, prompt, quality, target, progress, model="auto"):
     import torch
-    from huggingface_hub import hf_hub_download
-    from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
+    from local_models import download_model, render_text
+
     torch.set_num_threads(4)
     if prompt:
-        progress("Metinden referans görsel üretiliyor…")
-        inputs = {"front": text_image(prompt)}
+        reference = render_text(prompt, progress)
+        with BytesIO() as data:
+            reference.save(data, format="PNG")
+            inputs = {"front": data.getvalue()}
     if model == "auto":
         model = "multiview" if len(inputs) > 1 else "standard"
-    repo, folder, multi, turbo = MODELS[model]
+    if model == "triposr":
+        from triposr_cpu import generate_triposr
+
+        progress("TripoSR için ön görünüm hazırlanıyor…")
+        image = prepare_references({"front": inputs["front"]})["front"]
+        if prompt:
+            image.save(target.parent / "reference.png")
+        return generate_triposr(image, quality, target, progress)
+    from hy3dgen.shapegen import Hunyuan3DDiTFlowMatchingPipeline
+
+    _, _, multi, turbo = MODELS[model]
     if not multi:
         inputs = {"front": inputs["front"]}
     progress("Referans görselleri hazırlanıyor…")
@@ -54,8 +48,7 @@ def generate_mesh(inputs, prompt, quality, target, progress, model="auto"):
 
     progress("Model dosyaları hazırlanıyor. İlk kullanımda birkaç GB indirilebilir…")
     weight_start = monotonic()
-    config = hf_hub_download(repo, "config.yaml", subfolder=folder)
-    weights = hf_hub_download(repo, "model.fp16.safetensors", subfolder=folder)
+    config, weights = download_model(model)
     weight_seconds = round(monotonic() - weight_start)
     progress("Model belleğe yükleniyor…", weight_seconds=weight_seconds)
     pipeline = Hunyuan3DDiTFlowMatchingPipeline.from_single_file(

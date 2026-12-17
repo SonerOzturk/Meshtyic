@@ -14,27 +14,32 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from flask import Flask, abort, jsonify, request, send_file
 
 from engine import MODELS, QUALITY, color_mesh, generate_mesh
+from local_models import download_model
 
 
 ROOT = Path(__file__).resolve().parent
 LIMIT = 12 * 1024 * 1024
 MODEL_LIMIT = 64 * 1024 * 1024
+DOWNLOADABLE = {*MODELS, "triposr", "local-text"}
+STANDALONE = ["Meshtyic.command", "Meshtyic.cmd", "standalone.py", "triposr_cpu.py", "local_models.py", "triposr_isosurface.py", "triposr-LICENSE.txt"]
 PACKAGE = [
     "server.py", "engine.py", "paint.py", "karsilastir.py", "requirements.txt", "README.md", "kur-mac.sh", "three-LICENSE.txt",
     "package.json", "package-lock.json", "web/viewer.js", "static/index.html",
     "static/style.css", "static/viewer.js", "static/pafta.json",
+    *STANDALONE,
 ]
-UPDATE = ["server.py", "engine.py", "paint.py", "karsilastir.py", "static/index.html", "static/style.css", "static/viewer.js", "static/pafta.json"]
+UPDATE = ["server.py", "engine.py", "paint.py", "karsilastir.py", "static/index.html", "static/style.css", "static/viewer.js", "static/pafta.json", "requirements.txt", "kur-mac.sh", *STANDALONE]
 MODEL_NAMES = ("karakter-renkli.glb", "karakter.glb")
 
 
-def create_app(preview=False, text_enabled=False):
+def create_app(preview=False, text_enabled=True):
     app = Flask(__name__, static_folder="static", static_url_path="")
     app.config["MAX_CONTENT_LENGTH"] = 3 * LIMIT + 128 * 1024
     pool = ThreadPoolExecutor(max_workers=1)
     lock = Lock()
     jobs = {}
     data = ROOT / "modeller"
+    triposr_enabled = not preview and (ROOT / "TripoSR/tsr/system.py").is_file()
 
     def model_label(path):
         try:
@@ -122,7 +127,20 @@ def create_app(preview=False, text_enabled=False):
 
     @app.get("/api/config")
     def config():
-        return jsonify(preview=preview, engine=not preview, text=text_enabled and not preview)
+        return jsonify(preview=preview, engine=not preview, text=text_enabled and not preview, triposr=triposr_enabled)
+
+    @app.post("/api/weights/<model>")
+    def fetch_weights(model):
+        if preview:
+            return jsonify(error="Ağırlık indirme yerel uygulamada çalışır."), 503
+        if request.headers.get("X-Forma-Request") != "local" or model not in DOWNLOADABLE:
+            return jsonify(error="Listeden indirilebilir bir model seç."), 400
+        try:
+            download_model(model)
+        except Exception:
+            logging.exception("Ağırlık indirme hatası")
+            return jsonify(error="Model indirilemedi. Bağlantını ve boş disk alanını kontrol et."), 502
+        return jsonify(message="Model ağırlıkları hazır.")
 
     @app.errorhandler(413)
     def too_large(_):
@@ -184,11 +202,13 @@ def create_app(preview=False, text_enabled=False):
         inputs = {}
         if quality not in QUALITY or mode not in {"image", "text"}:
             return jsonify(error="Geçerli bir mod ve geometri ayarı seç."), 400
-        if model != "auto" and model not in MODELS:
+        if model not in {"auto", "triposr"} and model not in MODELS:
             return jsonify(error="Geçerli bir yapay zekâ modeli seç."), 400
+        if model == "triposr" and not triposr_enabled:
+            return jsonify(error="TripoSR kurulumu için Meshtyic başlatıcısını yeniden çalıştır."), 503
         if mode == "text":
             if not text_enabled:
-                return jsonify(error="Yerel Stable Diffusion API bağlantısı gerekiyor."), 503
+                return jsonify(error="Yerel metin modeli kullanılamıyor."), 503
             prompt = request.form.get("prompt", "").strip()
             if not 0 < len(prompt) <= 800:
                 return jsonify(error="1–800 karakter arası bir tarif yaz."), 400
@@ -197,7 +217,7 @@ def create_app(preview=False, text_enabled=False):
                 inputs = read_views()
             except ValueError as error:
                 return jsonify(error=str(error)), 400
-        if model != "auto" and MODELS[model][2] and len(inputs) < 2:
+        if model in MODELS and MODELS[model][2] and len(inputs) < 2:
             return jsonify(error="2mv için bir ön görünüm ve en az bir ek açı yükle."), 400
         return enqueue(inputs, prompt, quality, model=model)
 
@@ -290,5 +310,5 @@ if __name__ == "__main__":
         if not upstream.is_dir():
             parser.exit(1, "Hunyuan3D-2 bulunamadı. README.md içindeki kurulum adımlarını uygula.\n")
         sys.path.insert(0, str(upstream))
-    app = create_app(preview=options.preview, text_enabled=options.local_text)
+    app = create_app(preview=options.preview, text_enabled=True)
     app.run(host="0.0.0.0" if options.preview else "127.0.0.1", port=options.port)

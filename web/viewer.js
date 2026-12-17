@@ -10,6 +10,8 @@ const paint = byId('paint');
 const saved = byId('saved-model');
 const importer = byId('import-glb');
 const generatorModel = byId('generation-model');
+const downloadWeights = byId('download-weights');
+const downloadText = byId('download-text');
 const views = {};
 let mode = 'image';
 let config = {};
@@ -37,7 +39,11 @@ function times(job) {
 }
 
 function updateButton() {
-  generate.disabled = busy || !config.engine || (mode === 'text' && !config.text);
+  const model = generatorModel.value;
+  generate.disabled = busy || !config.engine || (mode === 'text' && !config.text) || (model === 'triposr' && !config.triposr);
+  downloadWeights.disabled = busy || !config.engine || model === 'auto';
+  downloadText.hidden = mode !== 'text';
+  downloadText.disabled = busy || !config.text;
   paint.hidden = !displayedJob || mode !== 'image';
   paint.disabled = busy || !config.engine;
   saved.disabled = busy || saved.options.length < 2;
@@ -47,16 +53,17 @@ function updateButton() {
 function modelHint() {
   const name = generatorModel.value;
   const hints = {
-    auto: mode === 'text' ? '2.0, yerel olarak üretilen referans görselle çalışır.' : 'Ek açı varsa 2mv, tek görsel varsa 2.0.',
+    auto: mode === 'text' ? '2.0, Stable Diffusion’ın oluşturduğu referansla çalışır.' : 'Ek açı varsa 2mv, tek görsel varsa 2.0.',
     multiview: 'Ön görünüm ve en az bir ek açı kullanır.',
     'multiview-turbo': 'Aynı açılarla 5 üretim adımı kullanır.',
     standard: 'Ön görünümü kullanır.',
     mini: 'Ön görünümü kullanır. Ağırlığı yaklaşık 3,8 GB.',
     'mini-turbo': 'Ön görünümü ve 5 üretim adımı kullanır.',
+    triposr: config.triposr ? 'Ön görünümü ve yaklaşık 1,7 GB ağırlık kullanır.' : 'TripoSR için Meshtyic başlatıcısını çalıştır.',
   };
   byId('model-hint').textContent = hints[name];
 }
-generatorModel.onchange = modelHint;
+generatorModel.onchange = () => { modelHint(); updateButton(); };
 
 function selectMode(next) {
   mode = next;
@@ -69,7 +76,7 @@ function selectMode(next) {
   }
   if (generatorModel.selectedOptions[0].disabled) generatorModel.value = 'auto';
   modelHint();
-  report(next === 'text' && !config.text ? 'Metin için yerel Stable Diffusion API bağlantısı gerekiyor.' : (config.preview ? 'Üretim, Mac’e kurulan sürümde çalışır.' : ''));
+  report(next === 'text' && !config.text ? 'Yerel metin üretimi önizlemede kapalı.' : (config.preview ? 'Üretim, Mac’e kurulan sürümde çalışır.' : ''));
   updateButton();
 }
 byId('image-tab').onclick = () => selectMode('image');
@@ -247,6 +254,20 @@ async function json(url, options) {
   if (!response.ok) throw new Error(result.error || 'İstek tamamlanamadı.');
   return result;
 }
+
+async function fetchWeights(model) {
+  if (busy || !config.engine || model === 'auto') return;
+  busy = true;
+  updateButton();
+  report('Ağırlıklar indiriliyor veya yerel önbellek denetleniyor…');
+  try {
+    const result = await json('/api/weights/' + model, { method: 'POST', headers: { 'X-Forma-Request': 'local' } });
+    report(result.message);
+  } catch (error) { report(error.message, true); }
+  finally { busy = false; updateButton(); }
+}
+downloadWeights.onclick = () => fetchWeights(generatorModel.value);
+downloadText.onclick = () => fetchWeights('local-text');
 
 async function refreshLibrary() {
   const { models } = await json('/api/models');

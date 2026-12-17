@@ -17,7 +17,7 @@
       <label class="drop" id="front-drop"><input id="front" type="file" accept="image/png,image/jpeg,image/webp"><span class="upload-symbol">↑</span><strong id="front-label">Önden görünüm ekle</strong><small>PNG, JPG veya WEBP</small></label>
       <div class="extra"><label class="drop"><input id="left" type="file" accept="image/png,image/jpeg,image/webp"><strong id="left-label">＋ Profil</strong><small>İsteğe bağlı</small></label><label class="drop"><input id="back" type="file" accept="image/png,image/jpeg,image/webp"><strong id="back-label">＋ Arka</strong><small>İsteğe bağlı</small></label></div>
     </div>
-    <div id="text-form" hidden><label for="prompt">Karakter tarifi</label><textarea id="prompt" maxlength="800" rows="7" placeholder="Örneğin, sarı yağmurluklu, büyük gözlü bir tilki…"></textarea><p class="helper">Metin modu, önce yerel görsel üreticisinde bir referans oluşturur.</p></div>
+    <div id="text-form" hidden><label for="prompt">Karakter tarifi</label><textarea id="prompt" maxlength="800" rows="7" placeholder="Örneğin, sarı yağmurluklu, büyük gözlü bir tilki…"></textarea><p class="helper">Meshtyic tarifi önce Stable Diffusion ile yerel bir referansa, ardından 3D geometriye dönüştürür.</p></div>
     <div class="model-choice"><label for="generation-model">Yapay zekâ modeli</label>
       <select id="generation-model" aria-describedby="model-hint">
         <option value="auto">Otomatik</option>
@@ -26,8 +26,13 @@
         <option value="standard">2.0 · Tek görsel</option>
         <option value="mini">2mini · Daha hafif</option>
         <option value="mini-turbo">2mini Turbo · Hafif ve hızlı</option>
+        <option value="triposr">TripoSR · Tek görsel, renkli</option>
       </select>
       <small id="model-hint"></small>
+      <div class="model-downloads">
+        <button id="download-weights" type="button">3D modelini indir</button>
+        <button id="download-text" type="button" hidden>Metin modelini indir</button>
+      </div>
     </div>
     <div class="settings"><div><span>Ayrıntı</span><small>Geometri çözünürlüğü</small></div><select id="quality" aria-label="Geometri çözünürlüğü"><option value="draft">Taslak</option><option value="balanced" selected>Dengeli</option><option value="detail">Detaylı</option></select></div>
     <button class="primary" id="generate" type="submit">✦ &nbsp; 3D model üret</button>

@@ -26,5 +26,10 @@ if [ ! -f .venv/forma-requirements.txt ] || ! cmp -s requirements.txt .venv/form
   cp requirements.txt .venv/forma-requirements.txt
 fi
 
+if [ "${1:-}" = "--triposr" ]; then
+  shift
+  .venv/bin/python standalone.py --sources-only
+fi
+
 printf '%s\n' 'Forma 3D çalışıyor. Tarayıcıda http://127.0.0.1:3000 adresini aç.'
 exec .venv/bin/python server.py "$@"

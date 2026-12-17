@@ -1,0 +1,294 @@
+import argparse
+import json
+import logging
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
+from pathlib import Path
+from struct import error as StructError, unpack
+from threading import Lock
+from time import monotonic
+from uuid import uuid4
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from flask import Flask, abort, jsonify, request, send_file
+
+from engine import MODELS, QUALITY, color_mesh, generate_mesh
+
+
+ROOT = Path(__file__).resolve().parent
+LIMIT = 12 * 1024 * 1024
+MODEL_LIMIT = 64 * 1024 * 1024
+PACKAGE = [
+    "server.py", "engine.py", "paint.py", "karsilastir.py", "requirements.txt", "README.md", "kur-mac.sh", "three-LICENSE.txt",
+    "package.json", "package-lock.json", "web/viewer.js", "static/index.html",
+    "static/style.css", "static/viewer.js", "static/pafta.json",
+]
+UPDATE = ["server.py", "engine.py", "paint.py", "karsilastir.py", "static/index.html", "static/style.css", "static/viewer.js", "static/pafta.json"]
+MODEL_NAMES = ("karakter-renkli.glb", "karakter.glb")
+
+
+def create_app(preview=False, text_enabled=False):
+    app = Flask(__name__, static_folder="static", static_url_path="")
+    app.config["MAX_CONTENT_LENGTH"] = 3 * LIMIT + 128 * 1024
+    pool = ThreadPoolExecutor(max_workers=1)
+    lock = Lock()
+    jobs = {}
+    data = ROOT / "modeller"
+
+    def model_label(path):
+        try:
+            return path.with_name("ad.txt").read_text(encoding="utf-8").strip() or path.name
+        except OSError:
+            return path.name
+
+    def saved_model(job_id):
+        if preview or len(job_id) != 32 or any(char not in "0123456789abcdef" for char in job_id):
+            return None
+        for name in MODEL_NAMES:
+            path = data / job_id / name
+            try:
+                with path.open("rb") as file:
+                    header = file.read(12)
+                    if len(header) != 12:
+                        continue
+                    magic, version, length = unpack("<4sII", header)
+                    if magic == b"glTF" and version == 2 and length >= 20 and length == path.stat().st_size:
+                        return path
+            except OSError:
+                continue
+        return None
+
+    def model_entries():
+        entries = []
+        if not preview:
+            for folder in data.glob("*"):
+                path = saved_model(folder.name)
+                if path:
+                    entries.append({"id": folder.name, "name": model_label(path),
+                                    "modified": path.stat().st_mtime})
+        return sorted(entries, key=lambda entry: entry["modified"], reverse=True)
+
+    def update(job_id, state, message, **fields):
+        with lock:
+            jobs[job_id].update(state=state, message=message, **fields)
+
+    def run(job_id, inputs, prompt, quality, source, model):
+        filename = MODEL_NAMES[0] if source else MODEL_NAMES[1]
+        target = data / job_id / filename
+        def progress(message, **fields):
+            update(job_id, "running", message, **fields)
+
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fields = {}
+            if source:
+                color_mesh(source, inputs, target, progress)
+            else:
+                fields["geometry_seconds"] = generate_mesh(inputs, prompt, quality, target, progress, model=model)
+        except Exception as error:
+            logging.exception("3D üretim hatası")
+            message = str(error) if isinstance(error, (ValueError, RuntimeError)) else "3D motoru çalışamadı. Terminaldeki hata ayrıntısını kontrol et."
+            update(job_id, "error", message, finished_at=monotonic())
+        else:
+            update(job_id, "done", "Renkli GLB hazır." if source else "GLB hazır.",
+                   finished_at=monotonic(), **fields)
+
+    def read_views():
+        inputs = {}
+        for view in ("front", "left", "back"):
+            file = request.files.get(view)
+            if file:
+                inputs[view] = file.read(LIMIT + 1)
+                if not inputs[view] or len(inputs[view]) > LIMIT:
+                    raise ValueError("Görsel başına üst sınır 12 MB.")
+        if not inputs.get("front"):
+            raise ValueError("Önden görünüm ekle.")
+        return inputs
+
+    def enqueue(inputs, prompt="", quality=None, source=None, model="auto"):
+        with lock:
+            active_id = next((key for key, job in jobs.items() if job["state"] == "running"), None)
+            if active_id:
+                return jsonify(id=active_id)
+            job_id = uuid4().hex
+            jobs[job_id] = {"state": "running", "message": "İşlem başlatılıyor…", "started_at": monotonic()}
+        pool.submit(run, job_id, inputs, prompt, quality, source, model)
+        return jsonify(id=job_id), 202
+
+    @app.get("/")
+    def index():
+        return app.send_static_file("index.html")
+
+    @app.get("/api/config")
+    def config():
+        return jsonify(preview=preview, engine=not preview, text=text_enabled and not preview)
+
+    @app.errorhandler(413)
+    def too_large(_):
+        if request.endpoint == "import_model":
+            return jsonify(error="GLB dosyası en fazla 64 MB olabilir."), 413
+        return jsonify(error="Görsel başına üst sınır 12 MB."), 413
+
+    @app.get("/api/models")
+    def list_models():
+        return jsonify(models=model_entries())
+
+    @app.post("/api/models")
+    def import_model():
+        if preview:
+            return jsonify(error="GLB açma Mac’e kurulan sürümde çalışır."), 503
+        if request.headers.get("X-Forma-Request") != "local":
+            return jsonify(error="İsteği uygulamanın içinden başlat."), 403
+        request.max_content_length = MODEL_LIMIT + 128 * 1024
+        file = request.files.get("model")
+        if not file or Path(file.filename).suffix.lower() != ".glb":
+            return jsonify(error="Bir GLB dosyası seç."), 400
+        content = file.read(MODEL_LIMIT + 1)
+        if len(content) > MODEL_LIMIT:
+            return jsonify(error="GLB dosyası en fazla 64 MB olabilir."), 413
+        try:
+            magic, version, length, json_length, chunk_type = unpack("<4sIII4s", content[:20])
+            if (magic, version, length, chunk_type) != (b"glTF", 2, len(content), b"JSON") or json_length > length - 20:
+                raise ValueError
+            metadata = json.loads(content[20:20 + json_length])
+            if not metadata.get("meshes"):
+                raise ValueError
+            for section in ("buffers", "images"):
+                for asset in metadata.get(section, []):
+                    uri = asset.get("uri", "")
+                    if not isinstance(uri, str) or (uri and not uri.startswith("data:")):
+                        return jsonify(error="Görselleri ve geometriyi içinde barındıran tek bir GLB kullan."), 400
+        except (ValueError, TypeError, AttributeError, StructError):
+            return jsonify(error="GLB okunamadı veya dosyada geometri yok."), 400
+        job_id = uuid4().hex
+        folder = data / job_id
+        folder.mkdir(parents=True)
+        label = "".join(char for char in file.filename.replace("\\", "/").rsplit("/", 1)[-1] if char.isprintable())
+        (folder / "ad.txt").write_text(label[:180], encoding="utf-8")
+        pending = folder / "model.tmp"
+        pending.write_bytes(content)
+        pending.replace(folder / MODEL_NAMES[1])
+        return jsonify(id=job_id), 201
+
+    @app.post("/api/jobs")
+    def launch():
+        if preview:
+            return jsonify(error="Üretim, Mac’e kurulan sürümde çalışır."), 503
+        if request.headers.get("X-Forma-Request") != "local":
+            return jsonify(error="İsteği uygulamanın içinden başlat."), 403
+        mode = request.form.get("mode")
+        quality = request.form.get("quality")
+        model = request.form.get("model", "auto")
+        prompt = ""
+        inputs = {}
+        if quality not in QUALITY or mode not in {"image", "text"}:
+            return jsonify(error="Geçerli bir mod ve geometri ayarı seç."), 400
+        if model != "auto" and model not in MODELS:
+            return jsonify(error="Geçerli bir yapay zekâ modeli seç."), 400
+        if mode == "text":
+            if not text_enabled:
+                return jsonify(error="Yerel Stable Diffusion API bağlantısı gerekiyor."), 503
+            prompt = request.form.get("prompt", "").strip()
+            if not 0 < len(prompt) <= 800:
+                return jsonify(error="1–800 karakter arası bir tarif yaz."), 400
+        else:
+            try:
+                inputs = read_views()
+            except ValueError as error:
+                return jsonify(error=str(error)), 400
+        if model != "auto" and MODELS[model][2] and len(inputs) < 2:
+            return jsonify(error="2mv için bir ön görünüm ve en az bir ek açı yükle."), 400
+        return enqueue(inputs, prompt, quality, model=model)
+
+    @app.post("/api/jobs/<job_id>/paint")
+    def paint(job_id):
+        if preview:
+            return jsonify(error="Renklendirme Mac’e kurulan sürümde çalışır."), 503
+        if request.headers.get("X-Forma-Request") != "local":
+            return jsonify(error="İsteği uygulamanın içinden başlat."), 403
+        source = saved_model(job_id)
+        if source is None:
+            return jsonify(error="Renklendirilecek model bulunamadı."), 404
+        try:
+            return enqueue(read_views(), source=source)
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
+
+    @app.get("/api/jobs/latest")
+    def latest_job():
+        with lock:
+            job_id = next(reversed(jobs), None)
+            if job_id and jobs[job_id]["state"] != "done":
+                return jsonify(id=job_id)
+        entries = model_entries()
+        if entries:
+            job_id = entries[0]["id"]
+        return jsonify(id=job_id)
+
+    @app.get("/api/jobs/<job_id>")
+    def job_status(job_id):
+        with lock:
+            item = dict(jobs.get(job_id, {}))
+        if not item:
+            path = saved_model(job_id)
+            if path:
+                return jsonify(state="done", message="Kayıtlı model açıldı.",
+                               model=f"/api/jobs/{job_id}/model.glb", filename=path.name, name=model_label(path))
+            return jsonify(error="Üretim kaydı bulunamadı."), 404
+        now = monotonic()
+        finished = item.get("finished_at", now)
+        result = {"state": item["state"], "message": item["message"],
+                  "elapsed_seconds": round(finished - item["started_at"])}
+        if "weight_seconds" in item:
+            result["weight_seconds"] = item["weight_seconds"]
+        if "geometry_seconds" in item:
+            result["geometry_seconds"] = item["geometry_seconds"]
+        elif "geometry_started_at" in item:
+            result["geometry_seconds"] = round(finished - item["geometry_started_at"])
+        if item["state"] == "done":
+            result["model"] = f"/api/jobs/{job_id}/model.glb"
+            path = saved_model(job_id)
+            if path:
+                result["filename"] = path.name
+        return jsonify(result)
+
+    @app.get("/api/jobs/<job_id>/model.glb")
+    def model(job_id):
+        path = saved_model(job_id)
+        if path is None:
+            abort(404)
+        return send_file(path, mimetype="model/gltf-binary", download_name=path.name)
+
+    def archived(files, folder, filename):
+        archive = BytesIO()
+        with ZipFile(archive, "w", ZIP_DEFLATED) as package:
+            for path in files:
+                package.write(ROOT / path, folder + path)
+        archive.seek(0)
+        return send_file(archive, as_attachment=True, download_name=filename, mimetype="application/zip")
+
+    @app.get("/kurulum.zip")
+    def installer():
+        return archived(PACKAGE, "Forma3D/", "Forma3D-Mac.zip")
+
+    @app.get("/guncelleme.zip")
+    def update_bundle():
+        return archived(UPDATE, "", "Forma3D-Guncelleme.zip")
+
+    return app
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Forma 3D Studio")
+    parser.add_argument("--port", type=int, default=3000)
+    parser.add_argument("--preview", action="store_true", help="Arayüzü üretim kapalı şekilde sun")
+    parser.add_argument("--local-text", action="store_true", help="Yerel Stable Diffusion API'yi etkinleştir")
+    options = parser.parse_args()
+    if not options.preview:
+        upstream = ROOT / "Hunyuan3D-2"
+        if not upstream.is_dir():
+            parser.exit(1, "Hunyuan3D-2 bulunamadı. README.md içindeki kurulum adımlarını uygula.\n")
+        sys.path.insert(0, str(upstream))
+    app = create_app(preview=options.preview, text_enabled=options.local_text)
+    app.run(host="0.0.0.0" if options.preview else "127.0.0.1", port=options.port)

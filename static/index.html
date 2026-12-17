@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="tr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101013"><title>Forma 3D Studio</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><a class="brand" href="/" aria-label="Forma 3D ana sayfa"><span class="brand-icon">◇</span><span>Forma<span class="brand-accent">3D</span></span></a><span class="top-label">STÜDYO</span><a class="setup" href="/kurulum.zip">↓ Mac için indir</a></header>
+<main>
+<aside class="editor">
+  <div class="intro"><h1>Model oluştur</h1><p>Karakterini 3D geometriye dönüştür.</p></div>
+  <div class="library" id="library" hidden>
+    <div class="row-label"><label for="saved-model">Kayıtlı model</label><label class="sheet-link" for="import-glb">GLB aç<input id="import-glb" type="file" accept=".glb,model/gltf-binary"></label></div>
+    <select id="saved-model"><option value="">Kayıtlı model seç</option></select>
+  </div>
+  <div class="tabs" aria-label="Üretim kaynağı"><button id="image-tab" type="button" aria-pressed="true">▧ &nbsp; Görsel</button><button id="text-tab" type="button" aria-pressed="false">≡ &nbsp; Metin</button></div>
+  <form id="generator">
+    <div id="image-form">
+      <div class="row-label"><label for="front">Referans görselleri</label><label class="sheet-link" for="sheet">Pafta yükle<input id="sheet" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
+      <label class="drop" id="front-drop"><input id="front" type="file" accept="image/png,image/jpeg,image/webp"><span class="upload-symbol">↑</span><strong id="front-label">Önden görünüm ekle</strong><small>PNG, JPG veya WEBP</small></label>
+      <div class="extra"><label class="drop"><input id="left" type="file" accept="image/png,image/jpeg,image/webp"><strong id="left-label">＋ Profil</strong><small>İsteğe bağlı</small></label><label class="drop"><input id="back" type="file" accept="image/png,image/jpeg,image/webp"><strong id="back-label">＋ Arka</strong><small>İsteğe bağlı</small></label></div>
+    </div>
+    <div id="text-form" hidden><label for="prompt">Karakter tarifi</label><textarea id="prompt" maxlength="800" rows="7" placeholder="Örneğin, sarı yağmurluklu, büyük gözlü bir tilki…"></textarea><p class="helper">Metin modu, önce yerel görsel üreticisinde bir referans oluşturur.</p></div>
+    <div class="model-choice"><label for="generation-model">Yapay zekâ modeli</label>
+      <select id="generation-model" aria-describedby="model-hint">
+        <option value="auto">Otomatik</option>
+        <option value="multiview">2mv · Çok açılı</option>
+        <option value="multiview-turbo">2mv Turbo · Çok açılı, daha hızlı</option>
+        <option value="standard">2.0 · Tek görsel</option>
+        <option value="mini">2mini · Daha hafif</option>
+        <option value="mini-turbo">2mini Turbo · Hafif ve hızlı</option>
+      </select>
+      <small id="model-hint"></small>
+    </div>
+    <div class="settings"><div><span>Ayrıntı</span><small>Geometri çözünürlüğü</small></div><select id="quality" aria-label="Geometri çözünürlüğü"><option value="draft">Taslak</option><option value="balanced" selected>Dengeli</option><option value="detail">Detaylı</option></select></div>
+    <button class="primary" id="generate" type="submit">✦ &nbsp; 3D model üret</button>
+    <button class="paint-button" id="paint" type="button" hidden>Paftadan renklendir</button>
+    <p class="status" id="status" aria-live="polite"></p>
+  </form>
+  <div class="engine"><span class="engine-dot"></span><span id="engine-label">Motor bilgisi yükleniyor</span></div>
+</aside>
+<section class="stage" aria-label="3D model görüntüleyici">
+  <div class="stage-top"><div><div class="stage-kicker">3D ÖNİZLEME</div><h2 id="model-title">Stüdyo örneği</h2></div><a id="download" class="download" hidden download>↓ GLB indir</a></div>
+  <div id="viewport"></div>
+  <div class="stage-bottom"><span id="viewport-tip">Sürükle ve döndür · Kaydır ve yakınlaş</span><button type="button" id="reset" title="Kamerayı sıfırla" aria-label="Kamerayı sıfırla">⟲</button></div>
+</section>
+</main>
+<script type="module" src="/viewer.js"></script>
+</body>
+</html>

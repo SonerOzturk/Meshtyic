@@ -1,0 +1,358 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+const byId = id => document.getElementById(id);
+const status = byId('status');
+const generate = byId('generate');
+const paint = byId('paint');
+const saved = byId('saved-model');
+const importer = byId('import-glb');
+const generatorModel = byId('generation-model');
+const views = {};
+let mode = 'image';
+let config = {};
+let busy = false;
+let displayedJob = null;
+
+function report(message, error = false) {
+  status.textContent = message;
+  status.classList.toggle('error', error);
+}
+
+function duration(seconds) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return [hours && hours + ' sa', (hours || minutes) && minutes + ' dk', (seconds % 60) + ' sn']
+    .filter(Boolean).join(' ');
+}
+
+function times(job) {
+  const parts = [];
+  if (job.elapsed_seconds !== undefined) parts.push('Toplam ' + duration(job.elapsed_seconds));
+  if (job.weight_seconds !== undefined) parts.push('Model dosyaları ' + duration(job.weight_seconds));
+  if (job.geometry_seconds !== undefined) parts.push('Geometri ' + duration(job.geometry_seconds));
+  return parts.join(' · ');
+}
+
+function updateButton() {
+  generate.disabled = busy || !config.engine || (mode === 'text' && !config.text);
+  paint.hidden = !displayedJob || mode !== 'image';
+  paint.disabled = busy || !config.engine;
+  saved.disabled = busy || saved.options.length < 2;
+  importer.disabled = busy || !config.engine;
+}
+
+function modelHint() {
+  const name = generatorModel.value;
+  const hints = {
+    auto: mode === 'text' ? '2.0, yerel olarak üretilen referans görselle çalışır.' : 'Ek açı varsa 2mv, tek görsel varsa 2.0.',
+    multiview: 'Ön görünüm ve en az bir ek açı kullanır.',
+    'multiview-turbo': 'Aynı açılarla 5 üretim adımı kullanır.',
+    standard: 'Ön görünümü kullanır.',
+    mini: 'Ön görünümü kullanır. Ağırlığı yaklaşık 3,8 GB.',
+    'mini-turbo': 'Ön görünümü ve 5 üretim adımı kullanır.',
+  };
+  byId('model-hint').textContent = hints[name];
+}
+generatorModel.onchange = modelHint;
+
+function selectMode(next) {
+  mode = next;
+  for (const tab of ['image', 'text']) {
+    byId(tab + '-tab').setAttribute('aria-pressed', tab === next);
+    byId(tab + '-form').hidden = tab !== next;
+  }
+  for (const option of generatorModel.options) {
+    option.disabled = next === 'text' && option.value.startsWith('multiview');
+  }
+  if (generatorModel.selectedOptions[0].disabled) generatorModel.value = 'auto';
+  modelHint();
+  report(next === 'text' && !config.text ? 'Metin için yerel Stable Diffusion API bağlantısı gerekiyor.' : (config.preview ? 'Üretim, Mac’e kurulan sürümde çalışır.' : ''));
+  updateButton();
+}
+byId('image-tab').onclick = () => selectMode('image');
+byId('text-tab').onclick = () => selectMode('text');
+
+function setImage(slot, file) {
+  if (!file) return;
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024) {
+    throw new Error('12 MB’a kadar PNG, JPG veya WEBP kullan.');
+  }
+  views[slot] = file;
+  byId(slot + '-label').textContent = file.name;
+  byId(slot).parentElement.classList.add('selected');
+}
+
+for (const slot of ['front', 'left', 'back']) {
+  const input = byId(slot);
+  input.onchange = () => {
+    try { setImage(slot, input.files[0]); }
+    catch (error) { report(error.message, true); }
+  };
+  const drop = input.parentElement;
+  drop.ondragover = event => { event.preventDefault(); drop.classList.add('dragging'); };
+  drop.ondragleave = () => drop.classList.remove('dragging');
+  drop.ondrop = event => {
+    event.preventDefault();
+    drop.classList.remove('dragging');
+    try { setImage(slot, event.dataTransfer.files[0]); }
+    catch (error) { report(error.message, true); }
+  };
+}
+
+byId('sheet').onchange = async event => {
+  const sheet = event.target.files[0];
+  if (!sheet) return;
+  try {
+    const layout = await json('/pafta.json');
+    const bitmap = await createImageBitmap(sheet);
+    try {
+      if (Math.abs(bitmap.width / bitmap.height - layout.width / layout.height) > .02) {
+        throw new Error('Paylaştığın karakter paftasının 3:2 oranlı tam görselini seç.');
+      }
+      for (const [slot, [first, top, last, bottom]] of Object.entries(layout.views)) {
+        const canvas = document.createElement('canvas');
+        canvas.width = last - first;
+        canvas.height = bottom - top;
+        canvas.getContext('2d').drawImage(bitmap,
+          first * bitmap.width / layout.width, top * bitmap.height / layout.height,
+          canvas.width * bitmap.width / layout.width, canvas.height * bitmap.height / layout.height,
+          0, 0, canvas.width, canvas.height);
+        const crop = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        setImage(slot, new File([crop], slot + '.png', { type: 'image/png' }));
+      }
+    } finally { bitmap.close(); }
+    report('Paylaşılan pafta düzenine göre üç görünüm hazırlandı.');
+  } catch (error) { report(error.message, true); }
+  event.target.value = '';
+};
+
+const viewport = byId('viewport');
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, .1, 80);
+let renderer;
+let controls;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.3;
+  viewport.append(renderer.domElement);
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.minDistance = 2;
+  controls.maxDistance = 13;
+  controls.maxPolarAngle = Math.PI * .49;
+} catch {
+  byId('viewport-tip').textContent = '3D önizleme için WebGL gerekiyor.';
+}
+
+function resetCamera() {
+  if (!controls) return;
+  camera.position.set(4.25, 2.65, 5.9);
+  controls.target.set(0, 1.17, 0);
+  controls.update();
+}
+byId('reset').onclick = resetCamera;
+resetCamera();
+scene.add(new THREE.HemisphereLight(0xf2eaff, 0x403345, 2.2));
+for (const [color, power, position] of [[0xe6d8ff, 4, [3, 5, 5]], [0xa491ff, 4, [-3, 2, -3]], [0xffc0c7, 1.5, [3, 4, -4]]]) {
+  const light = new THREE.DirectionalLight(color, power);
+  light.position.set(...position);
+  scene.add(light);
+}
+const grid = new THREE.GridHelper(22, 39, 0x635370, 0x4e415d);
+grid.material.transparent = true;
+grid.material.opacity = .23;
+grid.position.y = -.005;
+scene.add(grid);
+
+function sample() {
+  const group = new THREE.Group();
+  const shell = new THREE.MeshStandardMaterial({ color: 0x9b84df, roughness: .3, metalness: .15 });
+  const edge = new THREE.MeshStandardMaterial({ color: 0xd1bcfc, roughness: .43 });
+  const face = new THREE.MeshStandardMaterial({ color: 0x201931, roughness: .28 });
+  const eyes = new THREE.MeshStandardMaterial({ color: 0xf8ddff, emissive: 0xe6bdff, emissiveIntensity: .6 });
+  function piece(material, dimensions, position, radius = .08) {
+    const mesh = new THREE.Mesh(new RoundedBoxGeometry(...dimensions, 4, radius), material);
+    mesh.position.set(...position);
+    group.add(mesh);
+    return mesh;
+  }
+  piece(shell, [1.52, 1.04, .94], [0, 1.91, 0], .25);
+  piece(face, [1.29, .73, .12], [0, 1.91, .459], .21);
+  for (const sign of [-1, 1]) {
+    piece(eyes, [.17, .26, .05], [.29 * sign, 1.99, .53], .075);
+    piece(edge, [.24, .41, .52], [.78 * sign, 1.91, -.02], .115);
+    piece(edge, [.28, .53, .36], [.65 * sign, .91, 0], .13).rotation.z = .24 * sign;
+    piece(shell, [.39, .27, .59], [.27 * sign, .19, .03], .115);
+  }
+  piece(eyes, [.235, .047, .039], [0, 1.76, .532], .018);
+  piece(shell, [.95, .78, .69], [0, .85, 0], .2);
+  piece(edge, [.61, .38, .07], [0, .87, .335], .09);
+  piece(face, [.39, .12, .065], [0, .87, .386], .045);
+  piece(edge, [.08, .26, .08], [0, 2.5, 0], .035);
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(.12, 22, 12), eyes);
+  ball.position.set(0, 2.66, 0);
+  group.add(ball);
+  return group;
+}
+let activeModel = sample();
+scene.add(activeModel);
+
+if (renderer) {
+  new ResizeObserver(() => {
+    const { clientWidth: width, clientHeight: height } = viewport;
+    if (!width || !height) return;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  }).observe(viewport);
+  renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+}
+
+async function showModel(url) {
+  if (!renderer) throw new Error('WebGL kullanılamıyor.');
+  const { scene: model } = await new GLTFLoader().loadAsync(url);
+  const bounds = new THREE.Box3().setFromObject(model);
+  const size = bounds.getSize(new THREE.Vector3());
+  const longest = Math.max(size.x, size.y, size.z);
+  if (!Number.isFinite(longest) || longest <= 0) throw new Error('Model önizlemeye uygun geometri içermiyor.');
+  const center = bounds.getCenter(new THREE.Vector3());
+  const scale = 2.55 / longest;
+  const next = new THREE.Group();
+  next.add(model);
+  next.scale.setScalar(scale);
+  next.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
+  scene.remove(activeModel);
+  const disposed = new Set();
+  activeModel.traverse(object => {
+    for (const resource of [object.geometry, ...[].concat(object.material ?? [])]) {
+      if (resource && !disposed.has(resource)) {
+        disposed.add(resource);
+        resource.dispose();
+      }
+    }
+  });
+  activeModel = next;
+  scene.add(activeModel);
+  resetCamera();
+}
+
+async function json(url, options) {
+  const response = await fetch(url, options);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'İstek tamamlanamadı.');
+  return result;
+}
+
+async function refreshLibrary() {
+  const { models } = await json('/api/models');
+  saved.replaceChildren(new Option('Kayıtlı model seç', ''));
+  for (const model of models) {
+    const date = new Date(model.modified * 1000).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+    saved.add(new Option(model.name + ' · ' + date + ' · ' + model.id.slice(0, 5), model.id));
+  }
+  saved.value = displayedJob || '';
+  updateButton();
+}
+
+async function followJob(id) {
+  while (true) {
+    const job = await json('/api/jobs/' + id);
+    if (job.state === 'error') throw new Error(job.message + ' ' + times(job));
+    if (job.state === 'done') {
+      const link = byId('download');
+      link.href = job.model;
+      link.download = job.filename || 'karakter.glb';
+      link.hidden = false;
+      displayedJob = id;
+      saved.value = id;
+      byId('model-title').textContent = job.name || (job.filename === 'karakter-renkli.glb' ? 'Renklendirilmiş model' : 'Üretilen model');
+      try {
+        await showModel(job.model);
+        report(job.message + ' ' + times(job));
+      } catch { report('GLB hazır. Tarayıcı önizlemeyi açamadı. ' + times(job), true); }
+      return;
+    }
+    report(job.message + ' ' + times(job));
+    await new Promise(resolve => setTimeout(resolve, 1800));
+  }
+}
+
+async function submitJob(endpoint, body) {
+  busy = true;
+  updateButton();
+  report('İşlem başlatılıyor…');
+  try {
+    const { id } = await json(endpoint, { method: 'POST', headers: { 'X-Forma-Request': 'local' }, body });
+    await followJob(id);
+    await refreshLibrary();
+  } catch (error) { report(error.message, true); }
+  finally { busy = false; updateButton(); }
+}
+
+byId('generator').onsubmit = async event => {
+  event.preventDefault();
+  if (busy || generate.disabled) return;
+  if (mode === 'image' && !views.front) return report('Önden görünüm ekle.', true);
+  const prompt = byId('prompt').value.trim();
+  if (mode === 'text' && !prompt) return report('Karakterin için bir tarif yaz.', true);
+  const body = new FormData();
+  body.set('mode', mode);
+  body.set('quality', byId('quality').value);
+  body.set('model', generatorModel.value);
+  if (mode === 'image') {
+    for (const [slot, file] of Object.entries(views)) body.set(slot, file);
+  } else body.set('prompt', prompt);
+  await submitJob('/api/jobs', body);
+};
+
+paint.onclick = async () => {
+  if (busy || !displayedJob) return;
+  if (!views.front) return report('Paftanı ya da en az bir önden görünüm yükle.', true);
+  const body = new FormData();
+  for (const [slot, file] of Object.entries(views)) body.set(slot, file);
+  await submitJob('/api/jobs/' + displayedJob + '/paint', body);
+};
+
+saved.onchange = async () => {
+  if (!saved.value || busy) {
+    saved.value = displayedJob || '';
+    return;
+  }
+  busy = true;
+  updateButton();
+  try { await followJob(saved.value); }
+  catch (error) { report(error.message, true); }
+  finally { saved.value = displayedJob || ''; busy = false; updateButton(); }
+};
+
+importer.onchange = async () => {
+  const file = importer.files[0];
+  importer.value = '';
+  if (!file || busy) return;
+  if (!file.name.toLowerCase().endsWith('.glb') || file.size > 64 * 1024 * 1024) {
+    return report('64 MB’a kadar bir GLB dosyası seç.', true);
+  }
+  const body = new FormData();
+  body.set('model', file);
+  await submitJob('/api/models', body);
+};
+updateButton();
+json('/api/config').then(async result => {
+  config = result;
+  busy = result.engine;
+  byId('engine-label').textContent = result.preview ? 'Önizleme modu' : result.engine ? 'Hunyuan3D · Yerel CPU' : 'Yerel model kurulumu gerekiyor';
+  selectMode(mode);
+  if (!result.engine) return;
+  byId('library').hidden = false;
+  try {
+    const [{ id }] = await Promise.all([json('/api/jobs/latest'), refreshLibrary()]);
+    if (id) await followJob(id);
+    if (id && saved.value !== id) await refreshLibrary();
+  } catch (error) { report(error.message, true); }
+  finally { busy = false; updateButton(); }
+}).catch(() => report('Uygulama sunucusuna erişilemedi.', true));

@@ -4,7 +4,7 @@ Yerel 3D üretim arayüzü. Tek görsel Hunyuan3D 2.0’a, ek profil veya arka g
 
 ## Çift tıklamayla aç
 
-[GitHub Releases](https://github.com/SonerOzturk/Meshtyic/releases) sayfasından işletim sistemine uygun ZIP’i indir ve yazılabilir bir klasöre çıkar.
+İşletim sistemine uygun ZIP’i indir ve yazılabilir bir klasöre çıkar. [macOS paketi](https://github.com/SonerOzturk/Meshtyic/raw/main/downloads/Meshtyic-macOS.zip) · [Windows x64 paketi](https://github.com/SonerOzturk/Meshtyic/raw/main/downloads/Meshtyic-Windows-x64.zip)
 
 - macOS (Intel ve Apple Silicon, macOS 12+): **Meshtyic.command** dosyasına çift tıkla.
 - Windows 10/11 x64: **Meshtyic.cmd** dosyasına çift tıkla.

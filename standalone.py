@@ -52,6 +52,8 @@ def browse(port, process):
         try:
             with urlopen(address + "api/config", timeout=1) as reply:
                 if reply.status == 200:
+                    if endpoint := os.environ.get("MESHTYIC_BROWSER_URL_FILE"):
+                        Path(endpoint).write_text(address, encoding="ascii")
                     webbrowser.open(address)
                     return
         except OSError:

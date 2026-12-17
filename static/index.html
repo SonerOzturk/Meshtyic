@@ -38,6 +38,11 @@
     <button class="primary" id="generate" type="submit">✦ &nbsp; 3D model üret</button>
     <button class="paint-button" id="paint" type="button" hidden>Paftadan renklendir</button>
     <p class="status" id="status" aria-live="polite"></p>
+    <section class="job-progress" id="job-progress" aria-label="İşlem ilerlemesi" hidden>
+      <div class="progress-header"><span id="progress-stage">İşlem sürüyor</span><strong id="progress-percent"></strong></div>
+      <progress id="progress-bar" max="100" aria-label="Mevcut aşama ilerlemesi"></progress>
+      <div class="progress-time"><span id="progress-elapsed"></span><span id="progress-remaining"></span></div>
+    </section>
   </form>
   <div class="engine"><span class="engine-dot"></span><span id="engine-label">Motor bilgisi yükleniyor</span></div>
 </aside>

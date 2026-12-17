@@ -6,12 +6,14 @@ Yerel 3D üretim arayüzü. Tek görsel Hunyuan3D 2.0’a, ek profil veya arka g
 
 İşletim sistemine uygun ZIP’i indir ve yazılabilir bir klasöre çıkar. [macOS paketi](https://github.com/SonerOzturk/Meshtyic/raw/main/downloads/Meshtyic-macOS.zip) · [Windows x64 paketi](https://github.com/SonerOzturk/Meshtyic/raw/main/downloads/Meshtyic-Windows-x64.zip)
 
-- macOS (Intel ve Apple Silicon, macOS 12+): **Meshtyic.command** dosyasına çift tıkla.
+- macOS (Intel ve Apple Silicon, macOS 12+): **Meshtyic.app** dosyasına Finder’da çift tıkla. İstersen Uygulamalar klasörüne taşı.
 - Windows 10/11 x64: **Meshtyic.cmd** dosyasına çift tıkla.
 
-Başlatıcı ilk açılışta Python 3.11’i, bağımlılıkları ve motor kaynaklarını uygulama klasöründe hazırlar ve yerel arayüzü varsayılan tarayıcıda açar. İlk kurulum ve ağırlık indirmeleri internet gerektirir. Sunucu yalnızca aynı bilgisayardan erişilebilir. Uygulama açıkken başlatıcı penceresini açık tut. macOS doğrulanmamış başlatıcı uyarısı verirse Finder’da dosyaya Control-tıklayıp **Aç** seçeneğini kullan.
+Başlatıcı ilk açılışta Python 3.11’i, bağımlılıkları ve motor kaynaklarını hazırlar ve yerel arayüzü varsayılan tarayıcıda açar. İlk kurulum ve ağırlık indirmeleri internet gerektirir. Mac uygulama verileri `~/Library/Application Support/Meshtyic` altında saklanır. macOS güvenlik onayı isterse **Sistem Ayarları → Gizlilik ve Güvenlik** bölümündeki açma seçeneğini kullan.
 
 **Yapay zekâ modeli** listesinden seçip **3D modelini indir** düğmesine bas. TripoSR tek görselden renkli GLB üretir ve yaklaşık 1,7 GB ağırlık kullanır. 2mv ve 2mv Turbo ön ve ek açıları kullanır. Ağırlıklar yerel Hugging Face önbelleğinde tutulur.
+
+İlerleme kartı geçen süreyi gösterir. Hunyuan3D geometri ve Stable Diffusion görsel adımlarında tamamlanan adım, yüzde ve o aşamanın tahmini kalan süresi görünür. İndirme, belleğe yükleme ve yüzey çıkarma sırasında çubuk süre tahmini oluşana kadar belirsiz ilerlemeyi gösterir.
 
 ## 2017 Intel Mac kurulumu
 

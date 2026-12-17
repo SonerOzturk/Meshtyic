@@ -58,10 +58,14 @@ def generate_mesh(inputs, prompt, quality, target, progress, model="auto"):
     if turbo:
         steps = 5
     geometry_start = monotonic()
-    progress("3D geometri hesaplanıyor…", geometry_started_at=geometry_start)
+    progress("3D geometri hesaplanıyor…", stage="geometry", geometry_started_at=geometry_start, total_steps=steps)
 
     def step_progress(_, step, *__):
-        progress(f"3D geometri hesaplanıyor · {min(step + 1, steps)}/{steps}")
+        completed = min(step + 1, steps)
+        if completed == steps:
+            progress("Yüzey ağı çıkarılıyor…", stage="mesh-export")
+        else:
+            progress("3D geometri hesaplanıyor…", stage="geometry", completed_steps=completed)
 
     mesh = pipeline(
         image=images if multi else images["front"], num_inference_steps=steps,

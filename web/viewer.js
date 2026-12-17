@@ -30,6 +30,30 @@ function duration(seconds) {
     .filter(Boolean).join(' ');
 }
 
+function drawProgress(job) {
+  const panel = byId('job-progress');
+  if (!job || job.elapsed_seconds === undefined) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const bar = byId('progress-bar');
+  const complete = job.state === 'done';
+  const failed = job.state === 'error';
+  const measurable = job.total_steps > 0;
+  const value = complete ? 100 : measurable ? Math.floor(100 * job.completed_steps / job.total_steps) : null;
+  if (value === null) bar.removeAttribute('value');
+  else bar.value = value;
+  bar.hidden = failed;
+  byId('progress-stage').textContent = complete ? 'Tamamlandı' : failed ? 'İşlem durdu' :
+    measurable ? job.completed_steps + ' / ' + job.total_steps + ' adım' : 'Aşama sürüyor';
+  byId('progress-percent').textContent = value === null ? '' : '%' + value;
+  byId('progress-elapsed').textContent = 'Geçen ' + duration(job.elapsed_seconds);
+  byId('progress-remaining').textContent = complete || failed ? '' : job.estimated_remaining_seconds === undefined
+    ? 'Kalan süre hesaplanıyor'
+    : 'Aşamada yaklaşık ' + duration(job.estimated_remaining_seconds);
+}
+
 function times(job) {
   const parts = [];
   if (job.elapsed_seconds !== undefined) parts.push('Toplam ' + duration(job.elapsed_seconds));
@@ -260,11 +284,18 @@ async function fetchWeights(model) {
   busy = true;
   updateButton();
   report('Ağırlıklar indiriliyor veya yerel önbellek denetleniyor…');
+  const started = performance.now();
+  const elapsed = () => Math.floor((performance.now() - started) / 1000);
+  drawProgress({ state: 'running', elapsed_seconds: 0 });
+  const clock = setInterval(() => drawProgress({ state: 'running', elapsed_seconds: elapsed() }), 1000);
   try {
     const result = await json('/api/weights/' + model, { method: 'POST', headers: { 'X-Forma-Request': 'local' } });
     report(result.message);
-  } catch (error) { report(error.message, true); }
-  finally { busy = false; updateButton(); }
+    drawProgress({ state: 'done', elapsed_seconds: elapsed() });
+  } catch (error) {
+    report(error.message, true);
+    drawProgress({ state: 'error', elapsed_seconds: elapsed() });
+  } finally { clearInterval(clock); busy = false; updateButton(); }
 }
 downloadWeights.onclick = () => fetchWeights(generatorModel.value);
 downloadText.onclick = () => fetchWeights('local-text');
@@ -283,6 +314,7 @@ async function refreshLibrary() {
 async function followJob(id) {
   while (true) {
     const job = await json('/api/jobs/' + id);
+    drawProgress(job);
     if (job.state === 'error') throw new Error(job.message + ' ' + times(job));
     if (job.state === 'done') {
       const link = byId('download');
@@ -298,7 +330,7 @@ async function followJob(id) {
       } catch { report('GLB hazır. Tarayıcı önizlemeyi açamadı. ' + times(job), true); }
       return;
     }
-    report(job.message + ' ' + times(job));
+    report(job.message);
     await new Promise(resolve => setTimeout(resolve, 1800));
   }
 }
@@ -307,6 +339,7 @@ async function submitJob(endpoint, body) {
   busy = true;
   updateButton();
   report('İşlem başlatılıyor…');
+  drawProgress({ state: 'running', elapsed_seconds: 0 });
   try {
     const { id } = await json(endpoint, { method: 'POST', headers: { 'X-Forma-Request': 'local' }, body });
     await followJob(id);

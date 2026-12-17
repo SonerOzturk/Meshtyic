@@ -76,7 +76,12 @@ def create_app(preview=False, text_enabled=True):
 
     def update(job_id, state, message, **fields):
         with lock:
-            jobs[job_id].update(state=state, message=message, **fields)
+            job = jobs[job_id]
+            if state == "running" and "stage" in fields and fields["stage"] != job.get("stage"):
+                job.update(stage_started_at=monotonic(), completed_steps=0, total_steps=None)
+            if "completed_steps" in fields:
+                job["step_sampled_at"] = monotonic()
+            job.update(state=state, message=message, **fields)
 
     def run(job_id, inputs, prompt, quality, source, model):
         filename = MODEL_NAMES[0] if source else MODEL_NAMES[1]
@@ -260,6 +265,15 @@ def create_app(preview=False, text_enabled=True):
         finished = item.get("finished_at", now)
         result = {"state": item["state"], "message": item["message"],
                   "elapsed_seconds": round(finished - item["started_at"])}
+        total_steps = item.get("total_steps")
+        if item["state"] == "running" and total_steps:
+            completed_steps = item["completed_steps"]
+            result.update(completed_steps=completed_steps, total_steps=total_steps)
+            if 2 <= completed_steps < total_steps:
+                sampled = item["step_sampled_at"]
+                average = (sampled - item["stage_started_at"]) / completed_steps
+                remaining = average * (total_steps - completed_steps) - (now - sampled)
+                result["estimated_remaining_seconds"] = max(1, round(remaining))
         if "weight_seconds" in item:
             result["weight_seconds"] = item["weight_seconds"]
         if "geometry_seconds" in item:

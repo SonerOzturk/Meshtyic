@@ -1,7 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+if [ "${MESHTYIC_GUI:-}" != '1' ]; then
 trap 'printf "\nMeshtyic başlatılamadı. Yukarıdaki hata ayrıntısına bak.\n"; read -r -p "Kapatmak için Enter " _ || true' ERR
+fi
 case "$(uname -m)" in
   x86_64) architecture=x86_64 ;;
   arm64) architecture=aarch64 ;;

@@ -38,10 +38,19 @@ def render_text(prompt, progress):
     pipeline = StableDiffusionPipeline.from_pretrained(
         path, variant="fp16", torch_dtype=torch.float32, use_safetensors=True, local_files_only=True
     )
-    progress("Metinden referans görseli oluşturuluyor…")
+    steps = 16
+    progress("Metinden referans görseli oluşturuluyor…", stage="text-image", total_steps=steps)
+
+    def render_progress(_, step, __, tensors):
+        if step + 1 == steps:
+            progress("Referans görseli hazırlanıyor…", stage="text-decode")
+        else:
+            progress("Metinden referans görseli oluşturuluyor…", stage="text-image", completed_steps=step + 1)
+        return tensors
+
     result = pipeline(
         prompt + ", stylized collectible toy, entire subject in frame, front view, isolated on a plain background",
-        width=384, height=384, num_inference_steps=16,
+        width=384, height=384, num_inference_steps=steps, callback_on_step_end=render_progress,
         generator=torch.Generator(device="cpu").manual_seed(12345)
     )
     if result.nsfw_content_detected and result.nsfw_content_detected[0]:

@@ -27,9 +27,26 @@
         <div class="model-downloads"><button id="download-text" type="button">Modeli indir</button><button id="delete-text" type="button">Ağırlıkları sil</button></div>
         <small id="text-model-state"></small>
         <details id="text-location" hidden><summary>Model dosyalarının konumu</summary><code id="text-cache"></code></details>
-        <button id="choose-checkpoint" class="checkpoint-button" type="button" hidden>Safetensors modeli seç</button>
-        <details id="checkpoint-manual"><summary>Safetensors dosya yolu ekle</summary><label for="checkpoint-path">Yerel SD 1.5 checkpoint yolu</label><input id="checkpoint-path" placeholder="/Users/…/model.safetensors"><button id="add-checkpoint" class="checkpoint-button" type="button">Listeye ekle</button></details>
+        <details class="file-import" id="model-import"><summary>Model veya LoRA ekle</summary>
+          <p class="format-note">Stable Diffusion 1.5 tam checkpoint ve LoRA için .safetensors desteklenir.</p>
+          <label for="file-kind">Dosya türü</label><select id="file-kind"><option value="checkpoint">Tam checkpoint</option><option value="lora">LoRA</option></select>
+          <button id="choose-checkpoint" class="checkpoint-button" type="button" hidden>Yerel dosya seç</button>
+          <details id="checkpoint-manual"><summary>Yerel dosya yolu gir</summary><label for="checkpoint-path">Dosyanın tam yolu</label><input id="checkpoint-path" placeholder="/Users/…/model.safetensors"><button id="add-checkpoint" class="checkpoint-button" type="button">Yerel dosyayı ekle</button></details>
+          <details class="hf-import"><summary>Hugging Face dosyası ekle</summary>
+            <label for="hf-repo">Depo kimliği veya dosya bağlantısı</label><input id="hf-repo" placeholder="sahip/depo veya https://huggingface.co/…" maxlength="512" spellcheck="false">
+            <label for="hf-file">Dosya yolu (depo kimliğiyle eklerken)</label><input id="hf-file" placeholder="model.safetensors" maxlength="240" spellcheck="false">
+            <button id="add-hf" class="checkpoint-button" type="button">Hugging Face’ten ekle</button>
+          </details>
+        </details>
       </section>
+      <details class="text-library lora-library" id="lora-library"><summary>LoRA</summary>
+        <label for="lora-model">LoRA seç</label><select id="lora-model"><option value="">Kapalı</option></select>
+        <div id="lora-controls" hidden>
+          <label for="lora-scale">LoRA gücü</label><input id="lora-scale" type="number" min="0" max="2" step="0.05" value="0.8">
+          <small id="lora-state"></small>
+          <div class="model-downloads"><button id="download-lora" type="button">LoRA’yı indir</button><button id="delete-lora" type="button">Listeden kaldır</button></div>
+        </div>
+      </details>
       <div class="image-options" aria-label="İmaj üretim ayarları">
         <label>Genişlik<input id="image-width" type="number" value="512" min="256" max="896" step="64"></label>
         <label>Yükseklik<input id="image-height" type="number" value="512" min="256" max="896" step="64"></label>
@@ -39,7 +56,7 @@
         <label>Sampler<select id="image-sampler">
           <option value="karras">DPM++ 2M Karras</option><option value="euler">Euler</option>
           <option value="euler-a">Euler a</option><option value="ddim">DDIM</option>
-          <option value="lmsd">LMS</option><option value="pndm">PNDM</option>
+          <option value="lmsd">LMS</option><option value="pndm">PNDM</option><option value="lcm">LCM</option>
           <option value="model">Model varsayılanı</option>
         </select></label>
         <label>CLIP Skip<select id="image-clip-skip"><option value="1">1</option><option value="2">2</option></select></label>

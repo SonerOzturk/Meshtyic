@@ -14,6 +14,9 @@ const downloadText = byId('download-text');
 const deleteText = byId('delete-text');
 const deleteSaved = byId('delete-saved');
 const textModel = byId('text-model');
+const loraModel = byId('lora-model');
+const downloadLora = byId('download-lora');
+const deleteLora = byId('delete-lora');
 const chooseCheckpoint = byId('choose-checkpoint');
 const checkpointBridge = window.webkit?.messageHandlers?.chooseCheckpoint;
 const views = {};
@@ -26,6 +29,7 @@ let displayedJob = null;
 let displayedModel = null;
 let displayedImage = null;
 let textModels = [];
+let loras = [];
 
 function report(message, error = false) {
   status.textContent = message;
@@ -75,27 +79,41 @@ function times(job) {
 function updateButton() {
   const model = generatorModel.value;
   const textChoice = textModels.find(model => model.id === textModel.value);
-  const textUnavailable = !config.text || Boolean(textChoice?.custom && !textChoice.ready);
+  const lora = loras.find(entry => entry.id === loraModel.value);
+  const textUnavailable = !config.text || Boolean(textChoice?.format_error || lora?.format_error) ||
+    Boolean(textChoice?.path && !textChoice.ready) || Boolean(lora?.path && !lora.ready);
   const geometryUnavailable = (model === 'triposr' && !config.triposr) ||
     (model === 'wonder3d-turbo' && !config.wonder3d);
   generate.disabled = busy || !config.engine || (mode !== 'image' && textUnavailable) ||
     (mode !== 'text-image' && geometryUnavailable);
   downloadWeights.disabled = busy || !config.engine || model === 'auto';
-  downloadText.hidden = Boolean(textChoice?.custom);
-  downloadText.disabled = busy || !config.text || !textChoice || textChoice.ready;
+  downloadText.hidden = Boolean(textChoice?.path);
+  downloadText.disabled = busy || !config.text || !textChoice || textChoice.ready || Boolean(textChoice.format_error);
   deleteText.disabled = busy || !config.text || (!textChoice?.ready && !textChoice?.custom);
   deleteText.textContent = textChoice?.custom ? 'Listeden kaldır' : 'Ağırlıkları sil';
   textModel.disabled = busy || !config.text;
+  loraModel.disabled = busy || !config.text;
+  byId('lora-controls').hidden = !lora;
+  byId('lora-state').textContent = lora ? fileState(lora) : '';
+  downloadLora.hidden = Boolean(lora?.path);
+  downloadLora.disabled = busy || !config.text || !lora || lora.ready || Boolean(lora.format_error);
+  deleteLora.disabled = busy || !config.text || !lora;
+  byId('lora-scale').disabled = busy || !config.text;
   chooseCheckpoint.hidden = !checkpointBridge;
   chooseCheckpoint.disabled = busy || !config.text;
   byId('add-checkpoint').disabled = busy || !config.text;
+  byId('add-hf').disabled = busy || !config.text;
   deleteSaved.hidden = mode === 'text-image' || !displayedJob;
   deleteSaved.disabled = busy || !config.engine;
-  byId('text-model-state').textContent = textChoice ? (textChoice.ready ? 'Yüklü' : textChoice.custom ? 'Dosya bulunamadı' : 'İndirilebilir') : '';
+  byId('text-model-state').textContent = textChoice ? fileState(textChoice) : '';
   paint.hidden = !displayedJob || mode !== 'image';
   paint.disabled = busy || !config.engine;
   saved.disabled = busy || saved.options.length < 2;
   importer.disabled = busy || !config.engine;
+}
+
+function fileState(entry) {
+  return entry.format_error || (entry.ready ? 'Yüklü' : entry.path ? 'Dosya bulunamadı' : 'İndirilebilir');
 }
 
 function modelHint() {
@@ -324,9 +342,13 @@ downloadWeights.onclick = () => fetchWeights(generatorModel.value);
 async function refreshTextModels() {
   const data = await json('/api/text-models');
   const selected = textModel.value;
+  const selectedLora = loraModel.value;
   textModels = data.models;
+  loras = data.loras || [];
   textModel.replaceChildren(...textModels.map(model => new Option(model.name, model.id)));
   if (textModels.some(model => model.id === selected)) textModel.value = selected;
+  loraModel.replaceChildren(new Option('Kapalı', ''), ...loras.map(lora => new Option(lora.name, lora.id)));
+  if (loras.some(lora => lora.id === selectedLora)) loraModel.value = selectedLora;
   byId('text-location').hidden = !data.cache;
   byId('text-cache').textContent = data.cache || '';
   updateButton();
@@ -337,26 +359,37 @@ downloadText.onclick = async () => {
   await refreshTextModels().catch(error => report(error.message, true));
 };
 textModel.onchange = updateButton;
+loraModel.onchange = updateButton;
+downloadLora.onclick = async () => {
+  await fetchWeights(loraModel.value);
+  await refreshTextModels().catch(error => report(error.message, true));
+};
 
-async function registerCheckpoint(path) {
-  if (!path || busy) return;
+async function registerModelFile(fields) {
+  if (busy) return;
+  const kind = byId('file-kind').value;
   busy = true;
   updateButton();
   try {
     const result = await json('/api/text-models', { method: 'POST',
       headers: { 'X-Forma-Request': 'local', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path }) });
+      body: JSON.stringify({ ...fields, kind }) });
     await refreshTextModels();
-    textModel.value = result.id;
+    (kind === 'lora' ? loraModel : textModel).value = result.id;
+    if (kind === 'lora') byId('lora-library').open = true;
     byId('checkpoint-path').value = '';
     report(result.message);
   } catch (error) { report(error.message, true); }
   finally { busy = false; updateButton(); }
 }
 
-byId('add-checkpoint').onclick = () => registerCheckpoint(byId('checkpoint-path').value.trim());
+byId('add-checkpoint').onclick = () => registerModelFile({ path: byId('checkpoint-path').value.trim() });
+byId('add-hf').onclick = () => registerModelFile({ repo: byId('hf-repo').value.trim(), filename: byId('hf-file').value.trim() });
 chooseCheckpoint.onclick = async () => {
-  try { await registerCheckpoint(await checkpointBridge.postMessage({})); }
+  try {
+    const path = await checkpointBridge.postMessage({});
+    if (path) await registerModelFile({ path });
+  }
   catch (error) { report(error.message, true); }
 };
 
@@ -386,6 +419,8 @@ deleteText.onclick = () => deleteFile('/api/text-models/' + textModel.value,
   textModels.find(model => model.id === textModel.value)?.custom
     ? 'Seçili checkpoint Meshtyic’in listesinden kaldırılacak.' : 'Seçili modelin ağırlıkları yerel Hugging Face önbelleğinden silinecek.',
   refreshTextModels);
+deleteLora.onclick = () => deleteFile('/api/text-models/' + loraModel.value,
+  'Seçili LoRA Meshtyic’in listesinden kaldırılacak.', refreshTextModels);
 deleteSaved.onclick = () => deleteFile('/api/jobs/' + displayedJob,
   'Seçili GLB ve ona ait üretilen pafta dosyaları silinecek.', async () => {
     displayedJob = null;
@@ -521,6 +556,12 @@ function addImageOptions(body, prompt) {
   body.set('prompt', prompt);
   body.set('negative_prompt', byId('image-negative').value.trim());
   body.set('text_model', textModel.value);
+  if (loraModel.value) {
+    const scale = byId('lora-scale');
+    if (!scale.value || !scale.reportValidity()) return false;
+    body.set('lora', loraModel.value);
+    body.set('lora_scale', scale.value);
+  }
   return true;
 }
 

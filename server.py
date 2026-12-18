@@ -17,9 +17,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from flask import Flask, abort, jsonify, request, send_file
 
 from engine import MODELS, QUALITY, color_mesh, generate_mesh
-from local_models import (TEXT_DEFAULTS, TEXT_MODELS, TEXT_SAMPLERS, add_checkpoint, download_model,
-                          registered_checkpoints, remove_text_weights, render_text, save_checkpoints,
-                          text_model_status)
+from local_models import (TEXT_DEFAULTS, TEXT_MODELS, TEXT_SAMPLERS, add_model_file, download_model,
+                          huggingface_file, prepare_model_file, register_file, registered_checkpoints,
+                          remove_text_weights, render_text, save_checkpoints, text_model_status)
 from triposr_cpu import reorient_triposr
 from wonder3d_cpu import MODEL as AUTOMATIC_VIEWS
 
@@ -51,6 +51,7 @@ def create_app(preview=False, text_enabled=True):
     downloads = set()
     data = ROOT / "modeller"
     checkpoint_registry = ROOT / ".runtime" / "text-checkpoints.json"
+    lora_registry = ROOT / ".runtime" / "text-loras.json"
     history_file = ROOT / ".runtime" / "meshtyic-timing.json"
     try:
         history = json.loads(history_file.read_text()) if not preview else {}
@@ -209,14 +210,24 @@ def create_app(preview=False, text_enabled=True):
     def fetch_weights(model):
         if preview:
             return jsonify(error="Ağırlık indirme yerel uygulamada çalışır."), 503
-        if request.headers.get("X-Forma-Request") != "local" or model not in DOWNLOADABLE:
+        if request.headers.get("X-Forma-Request") != "local":
             return jsonify(error="Listeden indirilebilir bir model seç."), 400
         with lock:
+            kind = "lora" if model.startswith("lora-") else "checkpoint"
+            registry = lora_registry if kind == "lora" else checkpoint_registry
+            entry = registered_checkpoints(registry).get(model)
+            if model not in DOWNLOADABLE and (not entry or "repo" not in entry):
+                return jsonify(error="Listeden indirilebilir bir model seç."), 400
             if model in downloads:
                 return jsonify(error="Bu modelin indirmesi devam ediyor."), 409
             downloads.add(model)
         try:
-            download_model(model)
+            if entry:
+                prepare_model_file(entry, kind)
+            else:
+                download_model(model)
+        except ValueError as error:
+            return jsonify(error=str(error)), 400
         except Exception:
             logging.exception("Ağırlık indirme hatası")
             return jsonify(error="Model indirilemedi. Bağlantını ve boş disk alanını kontrol et."), 502
@@ -228,20 +239,30 @@ def create_app(preview=False, text_enabled=True):
     @app.get("/api/text-models")
     def list_text_models():
         if preview:
-            return jsonify(models=[])
-        return jsonify(text_model_status(checkpoint_registry))
+            return jsonify(models=[], loras=[])
+        return jsonify(text_model_status(checkpoint_registry, lora_registry))
 
     @app.post("/api/text-models")
     def import_checkpoint():
         if preview or request.headers.get("X-Forma-Request") != "local":
             return jsonify(error="Model ekleme yerel uygulamada çalışır."), 403
         body = request.get_json(silent=True)
+        if not isinstance(body, dict) or body.get("kind", "checkpoint") not in ("checkpoint", "lora"):
+            return jsonify(error="Checkpoint veya LoRA seç."), 400
+        kind = body.get("kind", "checkpoint")
+        registry = lora_registry if kind == "lora" else checkpoint_registry
         try:
+            remote = None
+            if "repo" in body or "filename" in body:
+                if not isinstance(body.get("repo"), str) or not isinstance(body.get("filename"), str):
+                    raise ValueError("Hugging Face depo kimliğini ve dosya yolunu gir.")
+                remote = huggingface_file(body["repo"], body["filename"])
             with lock:
-                model = add_checkpoint(checkpoint_registry, body.get("path") if isinstance(body, dict) else None)
+                model = (register_file(registry, kind, remote) if remote else
+                         add_model_file(registry, kind, body.get("path")))
         except (OSError, ValueError, RuntimeError) as error:
             return jsonify(error=str(error)), 400
-        return jsonify(id=model, message="Yerel metin modeli listeye eklendi."), 201
+        return jsonify(id=model, message="LoRA listeye eklendi." if kind == "lora" else "Görsel modeli listeye eklendi."), 201
 
     @app.delete("/api/text-models/<model>")
     def delete_text_model(model):
@@ -254,11 +275,12 @@ def create_app(preview=False, text_enabled=True):
                 if model in TEXT_MODELS:
                     remove_text_weights(model)
                 else:
-                    models = registered_checkpoints(checkpoint_registry)
+                    registry = lora_registry if model.startswith("lora-") else checkpoint_registry
+                    models = registered_checkpoints(registry)
                     if model not in models:
                         return jsonify(error="Metin modeli bulunamadı."), 404
                     del models[model]
-                    save_checkpoints(checkpoint_registry, models)
+                    save_checkpoints(registry, models)
                     return jsonify(message="Model listeden kaldırıldı.")
             except OSError:
                 logging.exception("Metin modeli silinemedi")
@@ -340,9 +362,9 @@ def create_app(preview=False, text_enabled=True):
                 return jsonify(error="1–800 karakter arası bir tarif yaz."), 400
             if text_model not in TEXT_MODELS:
                 entry = registered_checkpoints(checkpoint_registry).get(text_model)
-                if not entry or not Path(entry["path"]).is_file():
+                if not entry or ("path" in entry and not Path(entry["path"]).is_file()):
                     return jsonify(error="Listeden erişilebilir bir metin modeli seç."), 400
-                checkpoint = entry["path"]
+                checkpoint = entry
             try:
                 text_options = {key: type(default)(request.form.get(key, default))
                                 for key, default in TEXT_DEFAULTS.items()}
@@ -356,6 +378,17 @@ def create_app(preview=False, text_enabled=True):
                         or text_options["noise"] not in ("diffusionbee", "pytorch")
                         or len(text_options["negative_prompt"]) > 800):
                     raise ValueError
+                if text_options["sampler"] == "lcm" and text_options["steps"] > 50:
+                    return jsonify(error="LCM sampler ile 1–50 adım seç."), 400
+                lora_id = request.form.get("lora", "")
+                if lora_id:
+                    lora = registered_checkpoints(lora_registry).get(lora_id)
+                    if not lora or ("path" in lora and not Path(lora["path"]).is_file()):
+                        return jsonify(error="Listeden erişilebilir bir LoRA seç."), 400
+                    lora_scale = float(request.form.get("lora_scale", "0.8"))
+                    if not 0 <= lora_scale <= 2:
+                        return jsonify(error="LoRA gücünü 0–2 aralığında seç."), 400
+                    text_options.update(lora=lora, lora_scale=lora_scale)
             except ValueError:
                 return jsonify(error="İmaj ayarlarını kontrol et. Boyutlar 256–896 arasında ve 64’ün katı olmalı."), 400
             if mode == "text-image":

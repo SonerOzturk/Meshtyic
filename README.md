@@ -71,7 +71,9 @@ Kayıtlı GLB’leri açmak için **Model kütüphanesi** bölümünden bir mode
 
 ### Yerel Safetensors ve bağımsız imaj üretimi
 
-**Metinden görsel → Safetensors modeli seç** ile CyberRealistic gibi bir SD 1.5 tam checkpoint dosyasını ekleyebilirsin. Dosya seçicisi macOS uygulamasındadır. Tarayıcıda dosyanın mutlak yolunu **Safetensors dosya yolu ekle** bölümüne yaz. Kayıt dosyanın konumunu saklar. **Listeden kaldır** seçeneği bu kaydı kaldırır.
+**Metinden görsel → Model veya LoRA ekle** bölümünde CyberRealistic gibi bir SD 1.5 tam checkpoint veya SD 1.5 LoRA seç. Her ikisi için de `.safetensors` dosyası kullanılır. macOS’te **Yerel dosya seç** düğmesini kullanabilir veya dosyanın tam yolunu yazabilirsin. Hugging Face için dosya bağlantısını doğrudan yapıştır veya `sahip/depo` kimliğiyle beraber depodaki dosya yolunu gir. Eklenen dosyayı listeden indir veya üretime başla. Yerel dosya kayıt sırasında kopyalanmaz.
+
+LoRA’yı ayrı listeden seç ve gücünü 0–2 aralığında ayarla. Üretim başına bir LoRA uygulanır. LCM LoRA ile **LCM** sampler’ı seçebilirsin. **Listeden kaldır** yalnızca Meshtyic kaydını siler.
 
 **Görsel üret** seçili modelle PNG oluşturur. Varsayılanlar 512×512, 25 adım, CFG 7,5 ve DPM++ 2M Karras’tır. Görüntü boyutlarını 256–896 piksel arasında 64’ün katı olarak, adım sayısını 1–75 arasında seçebilirsin. Sampler, seed, seed yöntemi, CLIP Skip ve negatif prompt da ayarlanabilir. Aynı ayarlar **3D model üret** ile oluşturulan referans görseli için kullanılır.
 

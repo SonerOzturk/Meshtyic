@@ -16,6 +16,10 @@ main{display:grid;grid-template-columns:minmax(300px,353px) minmax(0,1fr);min-he
 .image-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.image-options label{font-size:11px;color:#cdbfd6}.image-options input,#checkpoint-path{display:block;width:100%;margin-top:4px;padding:6px;background:#1b1622;color:#f3e8f8;border:1px solid #4b3c5a;border-radius:6px;font-size:12px}.checkpoint-button{margin-top:8px;background:#2f253d;color:#e9daf7;border:1px solid #554466;border-radius:6px;padding:6px 9px;font-size:11px}.text-library #checkpoint-manual label{display:block;margin-top:8px;font-size:11px}#image-viewer{position:absolute;inset:75px 18px 48px;display:grid;place-items:center;overflow:hidden}#image-viewer img{display:block;max-width:100%;max-height:100%;object-fit:contain;border-radius:9px}
 .image-options select{display:block;width:100%;min-width:0;margin-top:4px;padding:6px;background:#1b1622;color:#f3e8f8;border:1px solid #4b3c5a;border-radius:6px;font-size:12px}
 .image-options .negative-prompt{grid-column:1/-1}
+.file-import{padding-top:8px;border-top:1px solid var(--line)}
+.file-import label,.lora-library label{display:block;margin-top:9px;font-size:11px}
+.format-note{color:#c9bed2;font-size:11px;line-height:1.45}
+.hf-import input,.lora-library input{display:block;width:100%;margin-top:4px;padding:6px;background:#1b1622;color:#f3e8f8;border:1px solid #4b3c5a;border-radius:6px;font-size:12px}
 
 header{background:#131118}
 .brand{gap:9px;font-size:21px;letter-spacing:-.6px}

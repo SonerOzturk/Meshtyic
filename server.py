@@ -1,10 +1,13 @@
 import argparse
 import json
 import logging
+import math
+import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from statistics import median
 from struct import error as StructError, unpack
 from threading import Lock
 from time import monotonic
@@ -14,7 +17,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from flask import Flask, abort, jsonify, request, send_file
 
 from engine import MODELS, QUALITY, color_mesh, generate_mesh
-from local_models import download_model
+from local_models import (TEXT_MODELS, add_checkpoint, download_model, registered_checkpoints, remove_text_weights,
+                          render_text, save_checkpoints, text_model_status)
 from triposr_cpu import reorient_triposr
 from wonder3d_cpu import MODEL as AUTOMATIC_VIEWS
 
@@ -22,7 +26,7 @@ from wonder3d_cpu import MODEL as AUTOMATIC_VIEWS
 ROOT = Path(__file__).resolve().parent
 LIMIT = 12 * 1024 * 1024
 MODEL_LIMIT = 64 * 1024 * 1024
-DOWNLOADABLE = {*MODELS, "triposr", "local-text", AUTOMATIC_VIEWS}
+DOWNLOADABLE = {*MODELS, *TEXT_MODELS, "triposr", AUTOMATIC_VIEWS}
 STANDALONE = ["Meshtyic.command", "Meshtyic.cmd", "standalone.py", "triposr_cpu.py", "local_models.py", "triposr_isosurface.py", "triposr-LICENSE.txt"]
 PACKAGE = [
     "server.py", "engine.py", "paint.py", "karsilastir.py", "requirements.txt", "README.md", "kur-mac.sh", "three-LICENSE.txt",
@@ -43,7 +47,16 @@ def create_app(preview=False, text_enabled=True):
     pool = ThreadPoolExecutor(max_workers=1)
     lock = Lock()
     jobs = {}
+    downloads = set()
     data = ROOT / "modeller"
+    checkpoint_registry = ROOT / ".runtime" / "text-checkpoints.json"
+    history_file = ROOT / ".runtime" / "meshtyic-timing.json"
+    try:
+        history = json.loads(history_file.read_text()) if not preview else {}
+    except (OSError, ValueError):
+        history = {}
+    if not isinstance(history, dict):
+        history = {}
     triposr_enabled = not preview and (ROOT / "TripoSR/tsr/system.py").is_file()
     wonder_enabled = not preview and (ROOT / "Wonder3D/mvdiffusion").is_dir() and (ROOT / ".runtime/wonder3d-deps/diffusers").is_dir()
 
@@ -53,8 +66,18 @@ def create_app(preview=False, text_enabled=True):
         except OSError:
             return path.name
 
+    def known_job_id(job_id):
+        return not preview and len(job_id) == 32 and all(char in "0123456789abcdef" for char in job_id)
+
+    def saved_image(job_id):
+        if known_job_id(job_id):
+            path = data / job_id / "imaj.png"
+            if path.is_file():
+                return path
+        return None
+
     def saved_model(job_id):
-        if preview or len(job_id) != 32 or any(char not in "0123456789abcdef" for char in job_id):
+        if not known_job_id(job_id):
             return None
         for name in MODEL_NAMES:
             path = data / job_id / name
@@ -83,14 +106,32 @@ def create_app(preview=False, text_enabled=True):
     def update(job_id, state, message, **fields):
         with lock:
             job = jobs[job_id]
+            now = monotonic()
+            stage_finished = state != "running" or ("stage" in fields and fields["stage"] != job.get("stage"))
+            if stage_finished and "stage_started_at" in job:
+                job["measurements"][job["stage"]] = now - job["stage_started_at"]
             if state == "running" and "stage" in fields and fields["stage"] != job.get("stage"):
-                job.update(stage_started_at=monotonic(), completed_steps=0, total_steps=None)
+                job.update(stage_started_at=now, completed_steps=0, total_steps=None)
             if "completed_steps" in fields:
-                job["step_sampled_at"] = monotonic()
+                job["step_sampled_at"] = now
+                if fields["completed_steps"] == 1:
+                    job["first_step_at"] = now
             job.update(state=state, message=message, **fields)
+            if state == "done" and job["measurements"]:
+                model_history = history.setdefault(job["timing_key"], {})
+                for stage, seconds in job["measurements"].items():
+                    if not stage.endswith("-weights"):
+                        model_history[stage] = (model_history.get(stage, []) + [seconds])[-5:]
+                try:
+                    history_file.parent.mkdir(parents=True, exist_ok=True)
+                    pending = history_file.with_suffix(".tmp")
+                    pending.write_text(json.dumps(history), encoding="utf-8")
+                    pending.replace(history_file)
+                except OSError:
+                    logging.exception("Süre geçmişi kaydedilemedi")
 
-    def run(job_id, inputs, prompt, quality, source, model, upright):
-        filename = UPRIGHT_MODEL if upright or model == "triposr" else MODEL_NAMES[0] if source else MODEL_NAMES[1]
+    def run(job_id, inputs, prompt, quality, source, model, upright, text_model, checkpoint, text_options, image_only):
+        filename = "imaj.png" if image_only else UPRIGHT_MODEL if upright or model == "triposr" else MODEL_NAMES[0] if source else MODEL_NAMES[1]
         target = data / job_id / filename
         def progress(message, **fields):
             update(job_id, "running", message, **fields)
@@ -99,7 +140,17 @@ def create_app(preview=False, text_enabled=True):
             target.parent.mkdir(parents=True, exist_ok=True)
             fields = {}
             message = "GLB hazır."
-            if upright:
+            if image_only:
+                import torch
+
+                torch.set_num_threads(4)
+                image = render_text(prompt, progress, model=text_model, checkpoint=checkpoint,
+                                    options=text_options, for_3d=False)
+                pending = target.with_suffix(".tmp")
+                image.save(pending, format="PNG")
+                pending.replace(target)
+                message = "İmaj hazır."
+            elif upright:
                 progress("TripoSR modelinin yönü düzeltiliyor…")
                 reorient_triposr(source, target)
                 message = "Dikleştirilmiş GLB hazır."
@@ -107,7 +158,9 @@ def create_app(preview=False, text_enabled=True):
                 color_mesh(source, inputs, target, progress)
                 message = "Renkli GLB hazır."
             else:
-                fields["geometry_seconds"] = generate_mesh(inputs, prompt, quality, target, progress, model=model)
+                fields["geometry_seconds"] = generate_mesh(inputs, prompt, quality, target, progress,
+                                                           model=model, text_model=text_model,
+                                                           checkpoint=checkpoint, text_options=text_options)
         except Exception as error:
             logging.exception("3D üretim hatası")
             message = str(error) if isinstance(error, (ValueError, RuntimeError)) else "3D motoru çalışamadı. Terminaldeki hata ayrıntısını kontrol et."
@@ -127,14 +180,18 @@ def create_app(preview=False, text_enabled=True):
             raise ValueError("Önden görünüm ekle.")
         return inputs
 
-    def enqueue(inputs, prompt="", quality=None, source=None, model="auto", upright=False):
+    def enqueue(inputs, prompt="", quality=None, source=None, model="auto", upright=False, text_model="local-text",
+                checkpoint=None, text_options=None, image_only=False):
         with lock:
             active_id = next((key for key, job in jobs.items() if job["state"] == "running"), None)
             if active_id:
                 return jsonify(id=active_id)
             job_id = uuid4().hex
-            jobs[job_id] = {"state": "running", "message": "İşlem başlatılıyor…", "started_at": monotonic()}
-        pool.submit(run, job_id, inputs, prompt, quality, source, model, upright)
+            engine = "text-image" if image_only else ("multiview" if len(inputs) > 1 else "standard") if model == "auto" else model
+            dimensions = f"/{text_options['width']}x{text_options['height']}" if text_options else ""
+            jobs[job_id] = {"state": "running", "message": "İşlem başlatılıyor…", "started_at": monotonic(),
+                            "timing_key": f"{engine}/{quality}/{text_model if prompt else 'image'}{dimensions}", "measurements": {}}
+        pool.submit(run, job_id, inputs, prompt, quality, source, model, upright, text_model, checkpoint, text_options, image_only)
         return jsonify(id=job_id), 202
 
     @app.get("/")
@@ -152,12 +209,59 @@ def create_app(preview=False, text_enabled=True):
             return jsonify(error="Ağırlık indirme yerel uygulamada çalışır."), 503
         if request.headers.get("X-Forma-Request") != "local" or model not in DOWNLOADABLE:
             return jsonify(error="Listeden indirilebilir bir model seç."), 400
+        with lock:
+            if model in downloads:
+                return jsonify(error="Bu modelin indirmesi devam ediyor."), 409
+            downloads.add(model)
         try:
             download_model(model)
         except Exception:
             logging.exception("Ağırlık indirme hatası")
             return jsonify(error="Model indirilemedi. Bağlantını ve boş disk alanını kontrol et."), 502
+        finally:
+            with lock:
+                downloads.discard(model)
         return jsonify(message="Model ağırlıkları hazır.")
+
+    @app.get("/api/text-models")
+    def list_text_models():
+        if preview:
+            return jsonify(models=[])
+        return jsonify(text_model_status(checkpoint_registry))
+
+    @app.post("/api/text-models")
+    def import_checkpoint():
+        if preview or request.headers.get("X-Forma-Request") != "local":
+            return jsonify(error="Model ekleme yerel uygulamada çalışır."), 403
+        body = request.get_json(silent=True)
+        try:
+            with lock:
+                model = add_checkpoint(checkpoint_registry, body.get("path") if isinstance(body, dict) else None)
+        except (OSError, ValueError, RuntimeError) as error:
+            return jsonify(error=str(error)), 400
+        return jsonify(id=model, message="Yerel metin modeli listeye eklendi."), 201
+
+    @app.delete("/api/text-models/<model>")
+    def delete_text_model(model):
+        if preview or request.headers.get("X-Forma-Request") != "local":
+            return jsonify(error="Silinecek metin modeli seçilemedi."), 400
+        with lock:
+            if model in downloads or any(job["state"] == "running" for job in jobs.values()):
+                return jsonify(error="Önce çalışan işi veya indirmeyi tamamla."), 409
+            try:
+                if model in TEXT_MODELS:
+                    remove_text_weights(model)
+                else:
+                    models = registered_checkpoints(checkpoint_registry)
+                    if model not in models:
+                        return jsonify(error="Metin modeli bulunamadı."), 404
+                    del models[model]
+                    save_checkpoints(checkpoint_registry, models)
+                    return jsonify(message="Model listeden kaldırıldı.")
+            except OSError:
+                logging.exception("Metin modeli silinemedi")
+                return jsonify(error="Metin modeli silinemedi."), 500
+        return jsonify(message="Metin ağırlıkları kaldırıldı.")
 
     @app.errorhandler(413)
     def too_large(_):
@@ -215,20 +319,46 @@ def create_app(preview=False, text_enabled=True):
         mode = request.form.get("mode")
         quality = request.form.get("quality")
         model = request.form.get("model", "auto")
+        text_model = request.form.get("text_model", "local-text")
         prompt = ""
         inputs = {}
-        if quality not in QUALITY or mode not in {"image", "text"}:
+        if quality not in QUALITY or mode not in {"image", "text", "text-image"}:
             return jsonify(error="Geçerli bir mod ve geometri ayarı seç."), 400
         if model not in {"auto", "triposr", AUTOMATIC_VIEWS} and model not in MODELS:
             return jsonify(error="Geçerli bir yapay zekâ modeli seç."), 400
-        if model == "triposr" and not triposr_enabled:
+        if mode != "text-image" and model == "triposr" and not triposr_enabled:
             return jsonify(error="TripoSR kurulumu için Meshtyic başlatıcısını yeniden çalıştır."), 503
-        if mode == "text":
+        checkpoint = None
+        text_options = None
+        if mode in {"text", "text-image"}:
             if not text_enabled:
                 return jsonify(error="Yerel metin modeli kullanılamıyor."), 503
             prompt = request.form.get("prompt", "").strip()
             if not 0 < len(prompt) <= 800:
                 return jsonify(error="1–800 karakter arası bir tarif yaz."), 400
+            if text_model not in TEXT_MODELS:
+                entry = registered_checkpoints(checkpoint_registry).get(text_model)
+                if not entry or not Path(entry["path"]).is_file():
+                    return jsonify(error="Listeden erişilebilir bir metin modeli seç."), 400
+                checkpoint = entry["path"]
+            try:
+                text_options = {
+                    "width": int(request.form.get("width", "384")),
+                    "height": int(request.form.get("height", "384")),
+                    "steps": int(request.form.get("steps", "16")),
+                    "guidance_scale": float(request.form.get("guidance_scale", "7.5")),
+                    "seed": int(request.form.get("seed", "12345")),
+                }
+                if any(not 256 <= text_options[key] <= 768 or text_options[key] % 64 for key in ("width", "height")):
+                    raise ValueError
+                if not (1 <= text_options["steps"] <= 50 and 1 <= text_options["guidance_scale"] <= 15
+                        and 0 <= text_options["seed"] <= 4294967295):
+                    raise ValueError
+            except ValueError:
+                return jsonify(error="İmaj ayarlarını kontrol et. Çözünürlük 256–768 ve 64’ün katı olmalı."), 400
+            if mode == "text-image":
+                return enqueue({}, prompt, quality, text_model=text_model, checkpoint=checkpoint,
+                               text_options=text_options, image_only=True)
         else:
             try:
                 inputs = read_views()
@@ -241,7 +371,8 @@ def create_app(preview=False, text_enabled=True):
                 return jsonify(error="Pafta motoru kurulmamış. Güncel Meshtyic başlatıcısını aç."), 503
             if mode != "image" or len(inputs) != 1:
                 return jsonify(error="Otomatik pafta için yalnızca tek bir ön görünüm yükle."), 400
-        return enqueue(inputs, prompt, quality, model=model)
+        return enqueue(inputs, prompt, quality, model=model, text_model=text_model,
+                       checkpoint=checkpoint, text_options=text_options)
 
     @app.post("/api/jobs/<job_id>/paint")
     def paint(job_id):
@@ -276,6 +407,8 @@ def create_app(preview=False, text_enabled=True):
             job_id = next(reversed(jobs), None)
             if job_id and jobs[job_id]["state"] != "done":
                 return jsonify(id=job_id)
+        if job_id and saved_image(job_id):
+            return jsonify(id=job_id)
         entries = model_entries()
         if entries:
             job_id = entries[0]["id"]
@@ -285,11 +418,14 @@ def create_app(preview=False, text_enabled=True):
     def job_status(job_id):
         with lock:
             item = dict(jobs.get(job_id, {}))
+            samples = history.get(item.get("timing_key"), {}).get(item.get("stage"), [])
         if not item:
             path = saved_model(job_id)
             if path:
                 return jsonify(state="done", message="Kayıtlı model açıldı.", name=model_label(path),
                                **job_files(job_id, path))
+            if saved_image(job_id):
+                return jsonify(state="done", message="Kayıtlı imaj açıldı.", image=f"/api/jobs/{job_id}/imaj.png")
             return jsonify(error="Üretim kaydı bulunamadı."), 404
         now = monotonic()
         finished = item.get("finished_at", now)
@@ -299,11 +435,18 @@ def create_app(preview=False, text_enabled=True):
         if item["state"] == "running" and total_steps:
             completed_steps = item["completed_steps"]
             result.update(completed_steps=completed_steps, total_steps=total_steps)
-            if 2 <= completed_steps < total_steps:
+            if 1 <= completed_steps < total_steps:
                 sampled = item["step_sampled_at"]
-                average = (sampled - item["stage_started_at"]) / completed_steps
+                if completed_steps > 1 and "first_step_at" in item:
+                    average = (sampled - item["first_step_at"]) / (completed_steps - 1)
+                else:
+                    average = sampled - item["stage_started_at"]
                 remaining = average * (total_steps - completed_steps) - (now - sampled)
-                result["estimated_remaining_seconds"] = max(1, round(remaining))
+                result["estimated_remaining_seconds"] = math.ceil(remaining) if remaining > 0 else None
+        if item["state"] == "running" and result.get("estimated_remaining_seconds") is None and samples:
+            remaining = median(samples) - (now - item["stage_started_at"])
+            if remaining > 0:
+                result["estimated_remaining_seconds"] = math.ceil(remaining)
         if "weight_seconds" in item:
             result["weight_seconds"] = item["weight_seconds"]
         if "view_weight_seconds" in item:
@@ -316,7 +459,27 @@ def create_app(preview=False, text_enabled=True):
             path = saved_model(job_id)
             if path:
                 result.update(job_files(job_id, path))
+            elif saved_image(job_id):
+                result["image"] = f"/api/jobs/{job_id}/imaj.png"
         return jsonify(result)
+
+    @app.delete("/api/jobs/<job_id>")
+    def delete_model(job_id):
+        if preview or request.headers.get("X-Forma-Request") != "local":
+            return jsonify(error="Model silme yerel uygulamada çalışır."), 403
+        with lock:
+            if any(job["state"] == "running" for job in jobs.values()):
+                return jsonify(error="Önce çalışan işi tamamla."), 409
+            path = saved_model(job_id)
+            if path is None or path.parent.is_symlink():
+                return jsonify(error="Silinecek kayıtlı model bulunamadı."), 404
+            try:
+                shutil.rmtree(path.parent)
+            except OSError:
+                logging.exception("Kayıtlı model silinemedi")
+                return jsonify(error="Kayıtlı model silinemedi."), 500
+            jobs.pop(job_id, None)
+        return jsonify(message="Kayıtlı model silindi.")
 
     def job_files(job_id, path):
         files = {"model": f"/api/jobs/{job_id}/model.glb", "filename": path.name}
@@ -337,6 +500,13 @@ def create_app(preview=False, text_enabled=True):
         if path is None or not path.with_name("pafta.png").is_file():
             abort(404)
         return send_file(path.with_name("pafta.png"), mimetype="image/png", download_name="pafta.png")
+
+    @app.get("/api/jobs/<job_id>/imaj.png")
+    def rendered_image(job_id):
+        path = saved_image(job_id)
+        if path is None:
+            abort(404)
+        return send_file(path, mimetype="image/png", download_name="imaj.png")
 
     def archived(files, folder, filename):
         archive = BytesIO()

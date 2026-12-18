@@ -2,7 +2,7 @@
 #import <WebKit/WebKit.h>
 #import <signal.h>
 
-@interface MeshtyicApp : NSObject <NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate>
+@interface MeshtyicApp : NSObject <NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandlerWithReply>
 @property (strong) NSWindow *window;
 @property (strong) WKWebView *view;
 @property (strong) NSTask *server;
@@ -57,7 +57,10 @@
     self.window.title = @"Meshtyic";
     self.window.minSize = NSMakeSize(480, 520);
     self.window.releasedWhenClosed = NO;
-    self.view = [[WKWebView alloc] initWithFrame:self.window.contentView.bounds configuration:[WKWebViewConfiguration new]];
+    WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
+    [configuration.userContentController addScriptMessageHandlerWithReply:self
+        contentWorld:WKContentWorld.pageWorld name:@"chooseCheckpoint"];
+    self.view = [[WKWebView alloc] initWithFrame:self.window.contentView.bounds configuration:configuration];
     self.view.navigationDelegate = self;
     self.view.UIDelegate = self;
     self.window.contentView = self.view;
@@ -112,6 +115,8 @@
 - (void)applicationWillTerminate:(NSNotification *)notification {
     self.quitting = YES;
     [self.startupTimer invalidate];
+    [self.view.configuration.userContentController removeScriptMessageHandlerForName:@"chooseCheckpoint"
+        contentWorld:WKContentWorld.pageWorld];
     NSURL *pidFile = [self.endpoint URLByAppendingPathExtension:@"pid"];
     NSString *pidText = pidFile ? [NSString stringWithContentsOfURL:pidFile encoding:NSASCIIStringEncoding error:NULL] : nil;
     int pid = pidText.intValue;
@@ -123,6 +128,22 @@
 - (BOOL)isLocal:(NSURL *)url {
     return self.localURL && [url.scheme isEqualToString:@"http"] &&
         [url.host isEqualToString:self.localURL.host] && [url.port isEqual:self.localURL.port];
+}
+
+- (void)userContentController:(WKUserContentController *)controller
+        didReceiveScriptMessage:(WKScriptMessage *)message replyHandler:(void (^)(id, NSString *))reply {
+    if (![message.name isEqualToString:@"chooseCheckpoint"] ||
+        !message.frameInfo.isMainFrame || ![self isLocal:message.frameInfo.request.URL]) {
+        reply(nil, @"Dosya seçicisi Meshtyic penceresinden açılabilir.");
+        return;
+    }
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = NO;
+    panel.allowsMultipleSelection = NO;
+    panel.allowedFileTypes = @[@"safetensors"];
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
+        reply(result == NSModalResponseOK ? panel.URL.path : nil, nil);
+    }];
 }
 
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)action

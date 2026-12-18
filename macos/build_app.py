@@ -69,8 +69,8 @@ def main():
             "CFBundleName": "Meshtyic",
             "CFBundleDisplayName": "Meshtyic",
             "CFBundleExecutable": "Meshtyic",
-            "CFBundleShortVersionString": "0.5.0",
-            "CFBundleVersion": "6",
+            "CFBundleShortVersionString": "0.6.0",
+            "CFBundleVersion": "8",
             "LSMinimumSystemVersion": "12.0",
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
         }

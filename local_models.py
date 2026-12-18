@@ -1,10 +1,88 @@
+import json
+from pathlib import Path
 from time import monotonic
+from uuid import uuid4
 
 from triposr_cpu import MODEL_REPO, REVISION
 
 
-TEXT_REPO = "stable-diffusion-v1-5/stable-diffusion-v1-5"
-TEXT_REVISION = "451f4fe16113bff5a5d2269ed5ad43b0592e9a14"
+TEXT_MODELS = {
+    "local-text": ("Stable Diffusion 1.5", "stable-diffusion-v1-5/stable-diffusion-v1-5",
+                   "451f4fe16113bff5a5d2269ed5ad43b0592e9a14"),
+    "dreamshaper-8": ("DreamShaper 8", "Lykon/dreamshaper-8", "a7e52b98680b1ba8ff7bce97c7f9f2e2e5337917"),
+}
+
+
+def registered_checkpoints(registry):
+    try:
+        value = json.loads(registry.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_checkpoints(registry, models):
+    registry.parent.mkdir(parents=True, exist_ok=True)
+    temporary = registry.with_suffix(".tmp")
+    temporary.write_text(json.dumps(models, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary.replace(registry)
+
+
+def add_checkpoint(registry, value):
+    from safetensors import SafetensorError, safe_open
+
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Yerel bir .safetensors dosya yolu seç.")
+    path = Path(value.strip()).expanduser().resolve()
+    if path.suffix.lower() != ".safetensors" or not path.is_file():
+        raise ValueError("Yerel .safetensors dosyası bulunamadı.")
+    encoder = "cond_stage_model.transformer.text_model.embeddings.token_embedding.weight"
+    unet = "model.diffusion_model.input_blocks.0.0.weight"
+    try:
+        with safe_open(path, framework="pt", device="cpu") as checkpoint:
+            if checkpoint.get_slice(encoder).get_shape()[-1] != 768 or checkpoint.get_slice(unet).get_shape()[1] != 4:
+                raise ValueError("SD 1.5 tam model dosyası gerekiyor.")
+            checkpoint.get_slice("first_stage_model.encoder.conv_in.weight")
+    except (SafetensorError, KeyError, IndexError) as error:
+        raise ValueError("Bir SD 1.5 tam checkpoint seç. LoRA, SDXL ve model parçaları bu seçiciye uygun değil.") from error
+    models = registered_checkpoints(registry)
+    for key, entry in models.items():
+        if entry["path"] == str(path):
+            return key
+    key = "checkpoint-" + uuid4().hex
+    models[key] = {"name": path.stem, "path": str(path)}
+    save_checkpoints(registry, models)
+    return key
+
+
+def text_model_status(registry):
+    from huggingface_hub import try_to_load_from_cache
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    files = ("model_index.json", "unet/diffusion_pytorch_model.fp16.safetensors",
+             "text_encoder/model.fp16.safetensors", "vae/diffusion_pytorch_model.fp16.safetensors")
+    return {
+        "cache": HF_HUB_CACHE,
+        "models": [
+            {"id": key, "name": title, "repo": repo, "ready": all(
+                isinstance(try_to_load_from_cache(repo, name, revision=revision), str) for name in files
+            )}
+            for key, (title, repo, revision) in TEXT_MODELS.items()
+        ] + [{"id": key, "name": entry["name"], "path": entry["path"], "custom": True,
+              "ready": Path(entry["path"]).is_file()} for key, entry in registered_checkpoints(registry).items()],
+    }
+
+
+def remove_text_weights(model):
+    from huggingface_hub import scan_cache_dir
+    from huggingface_hub.constants import HF_HUB_CACHE
+
+    _, repo, revision = TEXT_MODELS[model]
+    if not Path(HF_HUB_CACHE).is_dir():
+        return
+    cache = scan_cache_dir(HF_HUB_CACHE)
+    if any(entry.repo_id == repo and any(ref.commit_hash == revision for ref in entry.revisions) for entry in cache.repos):
+        cache.delete_revisions(revision).execute()
 
 
 def download_model(model):
@@ -16,9 +94,10 @@ def download_model(model):
         return snapshot_download(REPO, revision=REVISION, allow_patterns=["*.json", "*.bin"], max_workers=3)
     if model == "wonder3d-turbo":
         return download_model("wonder3d"), download_model("multiview-turbo")
-    if model == "local-text":
+    if model in TEXT_MODELS:
+        _, repo, revision = TEXT_MODELS[model]
         return snapshot_download(
-            TEXT_REPO, revision=TEXT_REVISION,
+            repo, revision=revision,
             allow_patterns=["*.json", "*.txt", "*/*.fp16.safetensors"],
             max_workers=2,
         )
@@ -33,18 +112,31 @@ def download_model(model):
                  for filename in ("config.yaml", "model.fp16.safetensors"))
 
 
-def render_text(prompt, progress):
+def render_text(prompt, progress, model="local-text", checkpoint=None, options=None, for_3d=True):
     import torch
     from diffusers import StableDiffusionPipeline
+    from huggingface_hub import snapshot_download
 
     started = monotonic()
-    progress("Yerel metin modeli hazırlanıyor. İlk kullanımda ağırlıklar indirilir…")
-    path = download_model("local-text")
-    progress("Metin modeli belleğe yükleniyor…", text_weight_seconds=round(monotonic() - started))
-    pipeline = StableDiffusionPipeline.from_pretrained(
-        path, variant="fp16", torch_dtype=torch.float32, use_safetensors=True, local_files_only=True
-    )
-    steps = 16
+    progress("Yerel metin modeli hazırlanıyor. İlk kullanımda ağırlıklar indirilir…", stage="text-weights")
+    if checkpoint:
+        _, repo, revision = TEXT_MODELS["local-text"]
+        path = snapshot_download(repo, revision=revision, allow_patterns=["*.json", "*.txt"], max_workers=2)
+    else:
+        path = download_model(model)
+    progress("Metin modeli belleğe yükleniyor…", stage="text-load", text_weight_seconds=round(monotonic() - started))
+    if checkpoint:
+        pipeline = StableDiffusionPipeline.from_single_file(
+            checkpoint, config=path, torch_dtype=torch.float32,
+            safety_checker=None, feature_extractor=None, requires_safety_checker=False, local_files_only=True,
+        )
+    else:
+        pipeline = StableDiffusionPipeline.from_pretrained(
+            path, variant="fp16", torch_dtype=torch.float32, use_safetensors=True, local_files_only=True,
+        )
+    settings = {"width": 384, "height": 384, "steps": 16, "guidance_scale": 7.5, "seed": 12345}
+    settings.update(options or {})
+    steps = settings["steps"]
     progress("Metinden referans görseli oluşturuluyor…", stage="text-image", total_steps=steps)
 
     def render_progress(_, step, __, tensors):
@@ -54,10 +146,11 @@ def render_text(prompt, progress):
             progress("Metinden referans görseli oluşturuluyor…", stage="text-image", completed_steps=step + 1)
         return tensors
 
+    description = prompt + ", stylized collectible toy, entire subject in frame, front view, isolated on a plain background" if for_3d else prompt
     result = pipeline(
-        prompt + ", stylized collectible toy, entire subject in frame, front view, isolated on a plain background",
-        width=384, height=384, num_inference_steps=steps, callback_on_step_end=render_progress,
-        generator=torch.Generator(device="cpu").manual_seed(12345)
+        description, width=settings["width"], height=settings["height"], num_inference_steps=steps,
+        guidance_scale=settings["guidance_scale"], callback_on_step_end=render_progress,
+        generator=torch.Generator(device="cpu").manual_seed(settings["seed"]),
     )
     if result.nsfw_content_detected and result.nsfw_content_detected[0]:
         raise ValueError("Yerel görsel modeli bu referansı döndürmedi. Tarifi değiştirip yeniden dene.")

@@ -16,13 +16,14 @@ MODELS = {
 }
 
 
-def generate_mesh(inputs, prompt, quality, target, progress, model="auto"):
+def generate_mesh(inputs, prompt, quality, target, progress, model="auto", text_model="local-text",
+                  checkpoint=None, text_options=None):
     import torch
     from local_models import download_model, render_text
 
     torch.set_num_threads(4)
     if prompt:
-        reference = render_text(prompt, progress)
+        reference = render_text(prompt, progress, model=text_model, checkpoint=checkpoint, options=text_options)
         with BytesIO() as data:
             reference.save(data, format="PNG")
             inputs = {"front": data.getvalue()}
@@ -55,11 +56,11 @@ def generate_mesh(inputs, prompt, quality, target, progress, model="auto"):
     if prompt:
         images["front"].save(target.parent / "reference.png")
 
-    progress("Model dosyaları hazırlanıyor. İlk kullanımda birkaç GB indirilebilir…")
+    progress("Model dosyaları hazırlanıyor. İlk kullanımda birkaç GB indirilebilir…", stage="geometry-weights")
     weight_start = monotonic()
     config, weights = download_model(model)
     weight_seconds = round(monotonic() - weight_start)
-    progress("Model belleğe yükleniyor…", weight_seconds=weight_seconds)
+    progress("Model belleğe yükleniyor…", stage="geometry-load", weight_seconds=weight_seconds)
     pipeline = Hunyuan3DDiTFlowMatchingPipeline.from_single_file(
         weights, config, device="cpu", dtype=torch.float32, use_safetensors=True,
     )
@@ -67,21 +68,30 @@ def generate_mesh(inputs, prompt, quality, target, progress, model="auto"):
     if turbo:
         steps = 5
     geometry_start = monotonic()
-    progress("3D geometri hesaplanıyor…", stage="geometry", geometry_started_at=geometry_start, total_steps=steps)
+    progress("Görünümler 3D model için işleniyor…", stage="geometry-conditioning", geometry_started_at=geometry_start)
+
+    def begin_geometry(_, __):
+        sampling_hook.remove()
+        progress("3D geometri hesaplanıyor…", stage="geometry", total_steps=steps)
+
+    sampling_hook = pipeline.model.register_forward_pre_hook(begin_geometry)
 
     def step_progress(_, step, *__):
-        completed = min(step + 1, steps)
+        completed = min(int(step) + 1, steps)
         if completed == steps:
             progress("Yüzey ağı çıkarılıyor…", stage="mesh-export")
         else:
             progress("3D geometri hesaplanıyor…", stage="geometry", completed_steps=completed)
 
-    mesh = pipeline(
-        image=images if multi else images["front"], num_inference_steps=steps,
-        octree_resolution=resolution, num_chunks=4000,
-        generator=torch.Generator().manual_seed(12345),
-        callback=step_progress, callback_steps=1,
-    )[0]
+    try:
+        mesh = pipeline(
+            image=images if multi else images["front"], num_inference_steps=steps,
+            octree_resolution=resolution, num_chunks=4000,
+            generator=torch.Generator().manual_seed(12345),
+            callback=step_progress, callback_steps=1,
+        )[0]
+    finally:
+        sampling_hook.remove()
     if mesh is None or not len(mesh.faces):
         raise RuntimeError("Model geçerli geometri üretmedi. Farklı bir referans görseli dene.")
     pending = target.with_suffix(".tmp")

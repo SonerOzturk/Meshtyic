@@ -13,12 +13,19 @@ const importer = byId('import-glb');
 const generatorModel = byId('generation-model');
 const downloadWeights = byId('download-weights');
 const downloadText = byId('download-text');
+const deleteText = byId('delete-text');
+const deleteSaved = byId('delete-saved');
+const textModel = byId('text-model');
+const generateImage = byId('generate-image');
+const chooseCheckpoint = byId('choose-checkpoint');
+const checkpointBridge = window.webkit?.messageHandlers?.chooseCheckpoint;
 const views = {};
 let mode = 'image';
 let config = {};
 let busy = false;
 let displayedJob = null;
 let displayedFilename = null;
+let textModels = [];
 
 function report(message, error = false) {
   status.textContent = message;
@@ -51,9 +58,9 @@ function drawProgress(job) {
     measurable ? job.completed_steps + ' / ' + job.total_steps + ' adım' : 'Aşama sürüyor';
   byId('progress-percent').textContent = value === null ? '' : '%' + value;
   byId('progress-elapsed').textContent = 'Geçen ' + duration(job.elapsed_seconds);
-  byId('progress-remaining').textContent = complete || failed ? '' : job.estimated_remaining_seconds === undefined
-    ? 'Kalan süre hesaplanıyor'
-    : 'Aşamada yaklaşık ' + duration(job.estimated_remaining_seconds);
+  byId('progress-remaining').textContent = complete || failed ? '' : job.estimated_remaining_seconds == null
+    ? measurable && !job.completed_steps ? 'İlk adımın süresi ölçülüyor' : 'Aşama için süre tahmini bekleniyor'
+    : 'Bu aşamada kalan ≈ ' + duration(job.estimated_remaining_seconds);
 }
 
 function times(job) {
@@ -70,8 +77,19 @@ function updateButton() {
   generate.disabled = busy || !config.engine || (mode === 'text' && !config.text) ||
     (model === 'triposr' && !config.triposr) || (model === 'wonder3d-turbo' && !config.wonder3d);
   downloadWeights.disabled = busy || !config.engine || model === 'auto';
-  downloadText.hidden = mode !== 'text';
-  downloadText.disabled = busy || !config.text;
+  const textChoice = textModels.find(model => model.id === textModel.value);
+  downloadText.hidden = Boolean(textChoice?.custom);
+  downloadText.disabled = busy || !config.text || !textChoice || textChoice.ready;
+  deleteText.disabled = busy || !config.text || (!textChoice?.ready && !textChoice?.custom);
+  deleteText.textContent = textChoice?.custom ? 'Listeden kaldır' : 'Ağırlıkları sil';
+  textModel.disabled = busy || !config.text;
+  generateImage.disabled = busy || !config.text || Boolean(textChoice?.custom && !textChoice.ready);
+  chooseCheckpoint.hidden = !checkpointBridge;
+  chooseCheckpoint.disabled = busy || !config.text;
+  byId('add-checkpoint').disabled = busy || !config.text;
+  deleteSaved.hidden = !displayedJob;
+  deleteSaved.disabled = busy || !config.engine;
+  byId('text-model-state').textContent = textChoice ? (textChoice.ready ? 'Yüklü' : textChoice.custom ? 'Dosya bulunamadı' : 'İndirilebilir') : '';
   paint.hidden = !displayedJob || mode !== 'image';
   paint.disabled = busy || !config.engine;
   upright.hidden = !displayedJob || displayedFilename === 'karakter-dik.glb';
@@ -109,6 +127,7 @@ function selectMode(next) {
   modelHint();
   report(next === 'text' && !config.text ? 'Yerel metin üretimi önizlemede kapalı.' : (config.preview ? 'Üretim, Mac’e kurulan sürümde çalışır.' : ''));
   updateButton();
+  if (next === 'text' && config.text) refreshTextModels().catch(error => report(error.message, true));
 }
 byId('image-tab').onclick = () => selectMode('image');
 byId('text-tab').onclick = () => selectMode('text');
@@ -264,6 +283,10 @@ async function showModel(url) {
   next.add(model);
   next.scale.setScalar(scale);
   next.position.set(-center.x * scale, -bounds.min.y * scale, -center.z * scale);
+  replaceModel(next);
+}
+
+function replaceModel(next) {
   scene.remove(activeModel);
   const disposed = new Set();
   activeModel.traverse(object => {
@@ -305,7 +328,82 @@ async function fetchWeights(model) {
   } finally { clearInterval(clock); busy = false; updateButton(); }
 }
 downloadWeights.onclick = () => fetchWeights(generatorModel.value);
-downloadText.onclick = () => fetchWeights('local-text');
+async function refreshTextModels() {
+  const data = await json('/api/text-models');
+  const selected = textModel.value;
+  textModels = data.models;
+  textModel.replaceChildren(...textModels.map(model => new Option(model.name, model.id)));
+  if (textModels.some(model => model.id === selected)) textModel.value = selected;
+  byId('text-location').hidden = !data.cache;
+  byId('text-cache').textContent = data.cache || '';
+  updateButton();
+}
+
+downloadText.onclick = async () => {
+  await fetchWeights(textModel.value);
+  await refreshTextModels().catch(error => report(error.message, true));
+};
+textModel.onchange = updateButton;
+
+async function registerCheckpoint(path) {
+  if (!path || busy) return;
+  busy = true;
+  updateButton();
+  try {
+    const result = await json('/api/text-models', { method: 'POST',
+      headers: { 'X-Forma-Request': 'local', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }) });
+    await refreshTextModels();
+    textModel.value = result.id;
+    byId('checkpoint-path').value = '';
+    report(result.message);
+  } catch (error) { report(error.message, true); }
+  finally { busy = false; updateButton(); }
+}
+
+byId('add-checkpoint').onclick = () => registerCheckpoint(byId('checkpoint-path').value.trim());
+chooseCheckpoint.onclick = async () => {
+  try { await registerCheckpoint(await checkpointBridge.postMessage({})); }
+  catch (error) { report(error.message, true); }
+};
+
+function confirmDelete(message) {
+  const dialog = byId('delete-dialog');
+  byId('delete-question').textContent = message;
+  dialog.returnValue = 'cancel';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'delete'), { once: true });
+    dialog.showModal();
+  });
+}
+
+async function deleteFile(endpoint, message, refresh) {
+  if (busy || !await confirmDelete(message)) return;
+  busy = true;
+  updateButton();
+  try {
+    const result = await json(endpoint, { method: 'DELETE', headers: { 'X-Forma-Request': 'local' } });
+    await refresh();
+    report(result.message);
+  } catch (error) { report(error.message, true); }
+  finally { busy = false; updateButton(); }
+}
+
+deleteText.onclick = () => deleteFile('/api/text-models/' + textModel.value,
+  textModels.find(model => model.id === textModel.value)?.custom
+    ? 'Seçili checkpoint Meshtyic’in listesinden kaldırılacak.' : 'Seçili modelin ağırlıkları yerel Hugging Face önbelleğinden silinecek.',
+  refreshTextModels);
+deleteSaved.onclick = () => deleteFile('/api/jobs/' + displayedJob,
+  'Seçili GLB ve ona ait üretilen pafta dosyaları silinecek.', async () => {
+    displayedJob = null;
+    displayedFilename = null;
+    byId('download').hidden = true;
+    byId('generated-sheet').hidden = true;
+    byId('model-title').textContent = 'Stüdyo örneği';
+    drawProgress(null);
+    replaceModel(sample());
+    await refreshLibrary();
+  });
 
 async function refreshLibrary() {
   const { models } = await json('/api/models');
@@ -325,8 +423,26 @@ async function followJob(id) {
     if (job.state === 'error') throw new Error(job.message + ' ' + times(job));
     if (job.state === 'done') {
       const link = byId('download');
+      byId('image-viewer').hidden = !job.image;
+      viewport.hidden = Boolean(job.image);
+      byId('reset').hidden = Boolean(job.image);
+      byId('viewport-tip').hidden = Boolean(job.image);
+      if (job.image) {
+        displayedJob = null;
+        displayedFilename = null;
+        byId('generated-sheet').hidden = true;
+        byId('rendered-image').src = job.image;
+        byId('model-title').textContent = 'Üretilen imaj';
+        link.href = job.image;
+        link.download = 'imaj.png';
+        link.textContent = '↓ PNG indir';
+        link.hidden = false;
+        report(job.message + ' ' + times(job));
+        return;
+      }
       link.href = job.model;
       link.download = job.filename || 'karakter.glb';
+      link.textContent = '↓ GLB indir';
       link.hidden = false;
       displayedJob = id;
       displayedFilename = job.filename;
@@ -375,7 +491,34 @@ byId('generator').onsubmit = async event => {
   if (mode === 'image') {
     if (generatorModel.value === 'wonder3d-turbo') body.set('front', views.front);
     else for (const [slot, file] of Object.entries(views)) body.set(slot, file);
-  } else body.set('prompt', prompt);
+  } else if (!addImageOptions(body, prompt)) return;
+  await submitJob('/api/jobs', body);
+};
+
+function addImageOptions(body, prompt) {
+  const options = { width: 'image-width', height: 'image-height', steps: 'image-steps',
+    guidance_scale: 'image-guidance', seed: 'image-seed' };
+  for (const [key, id] of Object.entries(options)) {
+    const field = byId(id);
+    if (!field.value || !field.reportValidity()) {
+      report('İmaj üretim ayarlarını kontrol et.', true);
+      return false;
+    }
+    body.set(key, field.value);
+  }
+  body.set('prompt', prompt);
+  body.set('text_model', textModel.value);
+  return true;
+}
+
+generateImage.onclick = async () => {
+  if (generateImage.disabled || busy) return;
+  const prompt = byId('prompt').value.trim();
+  if (!prompt) return report('İmaj için bir tarif yaz.', true);
+  const body = new FormData();
+  body.set('mode', 'text-image');
+  body.set('quality', byId('quality').value);
+  if (!addImageOptions(body, prompt)) return;
   await submitJob('/api/jobs', body);
 };
 

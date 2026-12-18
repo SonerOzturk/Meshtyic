@@ -17,7 +17,26 @@
       <label class="drop" id="front-drop"><input id="front" type="file" accept="image/png,image/jpeg,image/webp"><span class="upload-symbol">↑</span><strong id="front-label">Önden görünüm ekle</strong><small>PNG, JPG veya WEBP</small></label>
       <div class="extra"><label class="drop"><input id="left" type="file" accept="image/png,image/jpeg,image/webp"><strong id="left-label">＋ Profil</strong><small>İsteğe bağlı</small></label><label class="drop"><input id="back" type="file" accept="image/png,image/jpeg,image/webp"><strong id="back-label">＋ Arka</strong><small>İsteğe bağlı</small></label></div>
     </div>
-    <div id="text-form" hidden><label for="prompt">Karakter tarifi</label><textarea id="prompt" maxlength="800" rows="7" placeholder="Örneğin, sarı yağmurluklu, büyük gözlü bir tilki…"></textarea><p class="helper">Meshtyic tarifi önce Stable Diffusion ile yerel bir referansa, ardından 3D geometriye dönüştürür.</p></div>
+    <div id="text-form" hidden>
+      <label for="prompt">Karakter tarifi</label><textarea id="prompt" maxlength="800" rows="7" placeholder="Örneğin, sarı yağmurluklu, büyük gözlü bir tilki…"></textarea>
+      <section class="text-library" aria-label="Metin modeli kütüphanesi">
+        <label for="text-model">Metinden görsel modeli</label>
+        <select id="text-model"><option value="local-text">Stable Diffusion 1.5</option></select>
+        <div class="model-downloads"><button id="download-text" type="button">Modeli indir</button><button id="delete-text" type="button">Ağırlıkları sil</button></div>
+        <small id="text-model-state"></small>
+        <details id="text-location" hidden><summary>Model dosyalarının konumu</summary><code id="text-cache"></code></details>
+        <button id="choose-checkpoint" class="checkpoint-button" type="button" hidden>Safetensors modeli seç</button>
+        <details id="checkpoint-manual"><summary>Safetensors dosya yolu ekle</summary><label for="checkpoint-path">Yerel SD 1.5 checkpoint yolu</label><input id="checkpoint-path" placeholder="/Users/…/model.safetensors"><button id="add-checkpoint" class="checkpoint-button" type="button">Listeye ekle</button></details>
+      </section>
+      <div class="image-options" aria-label="İmaj üretim ayarları">
+        <label>Genişlik<input id="image-width" type="number" value="384" min="256" max="768" step="64"></label>
+        <label>Yükseklik<input id="image-height" type="number" value="384" min="256" max="768" step="64"></label>
+        <label>Adım<input id="image-steps" type="number" value="16" min="1" max="50"></label>
+        <label>Rehberlik<input id="image-guidance" type="number" value="7.5" min="1" max="15" step="0.5"></label>
+        <label>Tohum<input id="image-seed" type="number" value="12345" min="0" max="4294967295"></label>
+      </div>
+      <button id="generate-image" class="paint-button" type="button">İmaj üret</button>
+    </div>
     <div class="model-choice"><label for="generation-model">Yapay zekâ modeli</label>
       <select id="generation-model" aria-describedby="model-hint">
         <option value="auto">Otomatik</option>
@@ -32,7 +51,6 @@
       <small id="model-hint"></small>
       <div class="model-downloads">
         <button id="download-weights" type="button">3D modelini indir</button>
-        <button id="download-text" type="button" hidden>Metin modelini indir</button>
       </div>
     </div>
     <div class="settings"><div><span>Ayrıntı</span><small>Geometri çözünürlüğü</small></div><select id="quality" aria-label="Geometri çözünürlüğü"><option value="draft">Taslak</option><option value="balanced" selected>Dengeli</option><option value="detail">Detaylı</option></select></div>
@@ -53,11 +71,15 @@
   <div class="engine"><span class="engine-dot"></span><span id="engine-label">Motor bilgisi yükleniyor</span></div>
 </aside>
 <section class="stage" aria-label="3D model görüntüleyici">
-  <div class="stage-top"><div><div class="stage-kicker">3D ÖNİZLEME</div><h2 id="model-title">Stüdyo örneği</h2></div><div class="model-actions"><button type="button" class="download" id="upright" title="Eski TripoSR GLB’sini dik konumda yeni bir dosyaya kaydet" hidden>TripoSR’ı dikleştir</button><a id="download" class="download" hidden download>↓ GLB indir</a></div></div>
+  <div class="stage-top"><div><div class="stage-kicker">3D ÖNİZLEME</div><h2 id="model-title">Stüdyo örneği</h2></div><div class="model-actions"><button type="button" class="download" id="upright" title="Eski TripoSR GLB’sini dik konumda yeni bir dosyaya kaydet" hidden>TripoSR’ı dikleştir</button><a id="download" class="download" hidden download>↓ GLB indir</a><button id="delete-saved" type="button" hidden>Modeli sil</button></div></div>
   <div id="viewport"></div>
+  <div id="image-viewer" hidden><img id="rendered-image" alt="Metinden üretilen imaj"></div>
   <div class="stage-bottom"><span id="viewport-tip">Sürükle ve döndür · Kaydır ve yakınlaş</span><button type="button" id="reset" title="Kamerayı sıfırla" aria-label="Kamerayı sıfırla">⟲</button></div>
 </section>
 </main>
+<dialog id="delete-dialog" aria-labelledby="delete-heading">
+  <form method="dialog"><h2 id="delete-heading">Silmeyi onayla</h2><p id="delete-question"></p><div><button value="cancel" autofocus>Vazgeç</button><button value="delete">Sil</button></div></form>
+</dialog>
 <script type="module" src="/viewer.js"></script>
 </body>
 </html>

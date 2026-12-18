@@ -43,9 +43,9 @@ def generate_triposr(image, quality, target, progress):
         from tsr.utils import resize_foreground
 
         started = monotonic()
-        progress("TripoSR ağırlıkları hazırlanıyor. İlk kullanımda yaklaşık 1,7 GB indirilebilir…")
+        progress("TripoSR ağırlıkları hazırlanıyor. İlk kullanımda yaklaşık 1,7 GB indirilebilir…", stage="triposr-weights")
         config_path, weights_path = download_model("triposr")
-        progress("TripoSR belleğe yükleniyor…", weight_seconds=round(monotonic() - started))
+        progress("TripoSR belleğe yükleniyor…", stage="triposr-load", weight_seconds=round(monotonic() - started))
         config = OmegaConf.load(config_path)
         OmegaConf.resolve(config)
         model = TSR(config).eval()
@@ -56,10 +56,10 @@ def generate_triposr(image, quality, target, progress):
         background = Image.new("RGBA", rgba.size, (128, 128, 128, 255))
         rgb = Image.alpha_composite(background, rgba).convert("RGB")
         geometry_start = monotonic()
-        progress("TripoSR referansı işliyor…", geometry_started_at=geometry_start)
+        progress("TripoSR referansı işliyor…", stage="triposr-reference", geometry_started_at=geometry_start)
         with torch.inference_mode():
             scene_codes = model([rgb], device="cpu")
-            progress("TripoSR renkli yüzeyi çıkarıyor…")
+            progress("TripoSR renkli yüzeyi çıkarıyor…", stage="triposr-surface")
             mesh = model.extract_mesh(scene_codes, True, resolution=RESOLUTIONS[quality])[0]
         if mesh.is_empty:
             raise RuntimeError("TripoSR geçerli geometri üretmedi.")

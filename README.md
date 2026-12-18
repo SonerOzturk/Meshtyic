@@ -62,3 +62,15 @@ Eski TripoSR modelleri önizlemede yatay görünürse **TripoSR’ı dikleştir*
 **Görsel** sekmesinde tek bir ön görünüm yükle ve model listesinden **Otomatik pafta → 2mv Turbo** seç. Ön görünüm yüklediğin fotoğraftan, profil ve arka görünümler Wonder3D’den gelir. Ardından Meshtyic bu üç görseli Hunyuan3D-2mv Turbo’ya verir. Üretim yerel CPU’da çalışır. İlk kullanımda yaklaşık 2,6 GB Wonder3D ağırlığı gerekir. 2mv Turbo daha önce kurulmadıysa kendi ağırlıkları da indirilir.
 
 Pafta aşaması Taslak, Dengeli ve Detaylı ayarlarında sırasıyla 6, 12 ve 20 adım kullanır. Grafik arayüzü üretimin adımlarını ve süreyi gösterir. Sonuç ekranında kullanılan üç görünümü inceleyip paftayı PNG olarak indirebilirsin. Tek fotoğrafta görünmeyen yüzeyler model tarafından tahmin edilir.
+
+## Süre ve model yönetimi
+
+İlerleme kartı, tamamlanan ilk adımdan sonra o aşamanın kalan süresini tahmin eder. Adım sayısı olmayan üretim aşamalarında aynı model ve ayarla daha önce tamamlanan işlerin süreleri kullanılır. İndirme gibi süresi henüz ölçülemeyen aşamalarda geçen süre gösterilir.
+
+**Kayıtlı model** listesinden seçilen 3D çıktı, önizlemedeki **Modeli sil** düğmesiyle onay alınarak kaldırılır. **Metin** sekmesindeki **Metinden görsel modeli** listesinden Stable Diffusion 1.5 veya DreamShaper 8 seçilebilir. Panel indirme durumunu ve Hugging Face önbellek konumunu gösterir. Seçili metin modeli **Modeli indir** ile eklenir ve **Ağırlıkları sil** ile önbellekten kaldırılır.
+
+### Yerel Safetensors ve bağımsız imaj üretimi
+
+**Metin → Safetensors modeli seç** ile CyberRealistic gibi bir SD 1.5 tam checkpoint dosyasını ekleyebilirsin. Dosya seçicisi macOS uygulamasındadır. Tarayıcıda dosyanın mutlak yolunu **Safetensors dosya yolu ekle** bölümüne yaz. Kayıt dosyanın konumunu saklar. **Listeden kaldır** seçeneği bu kaydı kaldırır.
+
+**İmaj üret** seçili modelle yalnızca PNG oluşturur. Genişlik ve yükseklik 256–768 piksel arasında 64’ün katı, adım sayısı 1–50 arasında seçilebilir. Rehberlik ve tohum da ayarlanabilir. Aynı ayarlar **3D model üret** ile oluşturulan referans görseli için kullanılır. SD 1.5 tam checkpoint uyumluluğu dosya kaydedilmeden kontrol edilir.

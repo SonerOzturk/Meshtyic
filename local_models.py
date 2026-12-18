@@ -10,6 +10,12 @@ TEXT_REVISION = "451f4fe16113bff5a5d2269ed5ad43b0592e9a14"
 def download_model(model):
     from huggingface_hub import hf_hub_download, snapshot_download
 
+    if model == "wonder3d":
+        from wonder3d_cpu import REPO, REVISION
+
+        return snapshot_download(REPO, revision=REVISION, allow_patterns=["*.json", "*.bin"], max_workers=3)
+    if model == "wonder3d-turbo":
+        return download_model("wonder3d"), download_model("multiview-turbo")
     if model == "local-text":
         return snapshot_download(
             TEXT_REPO, revision=TEXT_REVISION,

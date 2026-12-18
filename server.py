@@ -16,20 +16,23 @@ from flask import Flask, abort, jsonify, request, send_file
 from engine import MODELS, QUALITY, color_mesh, generate_mesh
 from local_models import download_model
 from triposr_cpu import reorient_triposr
+from wonder3d_cpu import MODEL as AUTOMATIC_VIEWS
 
 
 ROOT = Path(__file__).resolve().parent
 LIMIT = 12 * 1024 * 1024
 MODEL_LIMIT = 64 * 1024 * 1024
-DOWNLOADABLE = {*MODELS, "triposr", "local-text"}
+DOWNLOADABLE = {*MODELS, "triposr", "local-text", AUTOMATIC_VIEWS}
 STANDALONE = ["Meshtyic.command", "Meshtyic.cmd", "standalone.py", "triposr_cpu.py", "local_models.py", "triposr_isosurface.py", "triposr-LICENSE.txt"]
 PACKAGE = [
     "server.py", "engine.py", "paint.py", "karsilastir.py", "requirements.txt", "README.md", "kur-mac.sh", "three-LICENSE.txt",
     "package.json", "package-lock.json", "web/viewer.js", "static/index.html",
     "static/style.css", "static/viewer.js", "static/pafta.json",
+    "wonder3d_cpu.py", "wonder3d_worker.py", "requirements-wonder3d.txt",
     *STANDALONE,
 ]
-UPDATE = ["server.py", "engine.py", "paint.py", "karsilastir.py", "static/index.html", "static/style.css", "static/viewer.js", "static/pafta.json", "requirements.txt", "kur-mac.sh", *STANDALONE]
+UPDATE = ["server.py", "engine.py", "paint.py", "karsilastir.py", "static/index.html", "static/style.css", "static/viewer.js", "static/pafta.json", "requirements.txt", "kur-mac.sh",
+          "wonder3d_cpu.py", "wonder3d_worker.py", "requirements-wonder3d.txt", *STANDALONE]
 UPRIGHT_MODEL = "karakter-dik.glb"
 MODEL_NAMES = ("karakter-renkli.glb", "karakter.glb", UPRIGHT_MODEL)
 
@@ -42,6 +45,7 @@ def create_app(preview=False, text_enabled=True):
     jobs = {}
     data = ROOT / "modeller"
     triposr_enabled = not preview and (ROOT / "TripoSR/tsr/system.py").is_file()
+    wonder_enabled = not preview and (ROOT / "Wonder3D/mvdiffusion").is_dir() and (ROOT / ".runtime/wonder3d-deps/diffusers").is_dir()
 
     def model_label(path):
         try:
@@ -139,7 +143,8 @@ def create_app(preview=False, text_enabled=True):
 
     @app.get("/api/config")
     def config():
-        return jsonify(preview=preview, engine=not preview, text=text_enabled and not preview, triposr=triposr_enabled)
+        return jsonify(preview=preview, engine=not preview, text=text_enabled and not preview,
+                       triposr=triposr_enabled, wonder3d=wonder_enabled)
 
     @app.post("/api/weights/<model>")
     def fetch_weights(model):
@@ -214,7 +219,7 @@ def create_app(preview=False, text_enabled=True):
         inputs = {}
         if quality not in QUALITY or mode not in {"image", "text"}:
             return jsonify(error="Geçerli bir mod ve geometri ayarı seç."), 400
-        if model not in {"auto", "triposr"} and model not in MODELS:
+        if model not in {"auto", "triposr", AUTOMATIC_VIEWS} and model not in MODELS:
             return jsonify(error="Geçerli bir yapay zekâ modeli seç."), 400
         if model == "triposr" and not triposr_enabled:
             return jsonify(error="TripoSR kurulumu için Meshtyic başlatıcısını yeniden çalıştır."), 503
@@ -231,6 +236,11 @@ def create_app(preview=False, text_enabled=True):
                 return jsonify(error=str(error)), 400
         if model in MODELS and MODELS[model][2] and len(inputs) < 2:
             return jsonify(error="2mv için bir ön görünüm ve en az bir ek açı yükle."), 400
+        if model == AUTOMATIC_VIEWS:
+            if not wonder_enabled:
+                return jsonify(error="Pafta motoru kurulmamış. Güncel Meshtyic başlatıcısını aç."), 503
+            if mode != "image" or len(inputs) != 1:
+                return jsonify(error="Otomatik pafta için yalnızca tek bir ön görünüm yükle."), 400
         return enqueue(inputs, prompt, quality, model=model)
 
     @app.post("/api/jobs/<job_id>/paint")
@@ -278,8 +288,8 @@ def create_app(preview=False, text_enabled=True):
         if not item:
             path = saved_model(job_id)
             if path:
-                return jsonify(state="done", message="Kayıtlı model açıldı.",
-                               model=f"/api/jobs/{job_id}/model.glb", filename=path.name, name=model_label(path))
+                return jsonify(state="done", message="Kayıtlı model açıldı.", name=model_label(path),
+                               **job_files(job_id, path))
             return jsonify(error="Üretim kaydı bulunamadı."), 404
         now = monotonic()
         finished = item.get("finished_at", now)
@@ -296,16 +306,23 @@ def create_app(preview=False, text_enabled=True):
                 result["estimated_remaining_seconds"] = max(1, round(remaining))
         if "weight_seconds" in item:
             result["weight_seconds"] = item["weight_seconds"]
+        if "view_weight_seconds" in item:
+            result["view_weight_seconds"] = item["view_weight_seconds"]
         if "geometry_seconds" in item:
             result["geometry_seconds"] = item["geometry_seconds"]
         elif "geometry_started_at" in item:
             result["geometry_seconds"] = round(finished - item["geometry_started_at"])
         if item["state"] == "done":
-            result["model"] = f"/api/jobs/{job_id}/model.glb"
             path = saved_model(job_id)
             if path:
-                result["filename"] = path.name
+                result.update(job_files(job_id, path))
         return jsonify(result)
+
+    def job_files(job_id, path):
+        files = {"model": f"/api/jobs/{job_id}/model.glb", "filename": path.name}
+        if path.with_name("pafta.png").is_file():
+            files["sheet"] = f"/api/jobs/{job_id}/pafta.png"
+        return files
 
     @app.get("/api/jobs/<job_id>/model.glb")
     def model(job_id):
@@ -313,6 +330,13 @@ def create_app(preview=False, text_enabled=True):
         if path is None:
             abort(404)
         return send_file(path, mimetype="model/gltf-binary", download_name=path.name)
+
+    @app.get("/api/jobs/<job_id>/pafta.png")
+    def generated_sheet(job_id):
+        path = saved_model(job_id)
+        if path is None or not path.with_name("pafta.png").is_file():
+            abort(404)
+        return send_file(path.with_name("pafta.png"), mimetype="image/png", download_name="pafta.png")
 
     def archived(files, folder, filename):
         archive = BytesIO()

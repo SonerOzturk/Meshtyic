@@ -56,3 +56,9 @@ Kurulu Forma3D klasöründe aşağıdaki komutla karakter paftasını ver. Dosya
 Her iki varyant da aynı kırpılmış görselleri, tohum değerini ve geometri çözünürlüğünü kullanır. Dengeli ayarda Standart 30, Turbo 5 örnekleme adımı çalıştırır. Modeller belleğe sırayla yüklenir. Geometri süresi ağırlıkların indirilmesini ve modelin belleğe yüklenmesini dışarıda bırakır. Çıktı GLB’leri uygulamadaki **Kayıtlı model** listesinde karşılaştırma adlarıyla, zamanlama raporu ise `karsilastirmalar` klasöründe görünür.
 
 Eski TripoSR modelleri önizlemede yatay görünürse **TripoSR’ı dikleştir** ile yeni bir `karakter-dik.glb` oluşturabilirsin. Yeni TripoSR çıktıları dik yönde ve yüzey normalleriyle kaydedilir.
+
+## Tek görselden otomatik pafta
+
+**Görsel** sekmesinde tek bir ön görünüm yükle ve model listesinden **Otomatik pafta → 2mv Turbo** seç. Ön görünüm yüklediğin fotoğraftan, profil ve arka görünümler Wonder3D’den gelir. Ardından Meshtyic bu üç görseli Hunyuan3D-2mv Turbo’ya verir. Üretim yerel CPU’da çalışır. İlk kullanımda yaklaşık 2,6 GB Wonder3D ağırlığı gerekir. 2mv Turbo daha önce kurulmadıysa kendi ağırlıkları da indirilir.
+
+Pafta aşaması Taslak, Dengeli ve Detaylı ayarlarında sırasıyla 6, 12 ve 20 adım kullanır. Grafik arayüzü üretimin adımlarını ve süreyi gösterir. Sonuç ekranında kullanılan üç görünümü inceleyip paftayı PNG olarak indirebilirsin. Tek fotoğrafta görünmeyen yüzeyler model tarafından tahmin edilir.

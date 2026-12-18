@@ -18,6 +18,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parent
 SOURCES = {
     "Hunyuan3D-2": ("Tencent-Hunyuan/Hunyuan3D-2", "f8db63096c8282cb27354314d896feba5ba6ff8a", "hy3dgen"),
+    "Wonder3D": ("xxlong0/Wonder3D", "d894f827aa8c2917761a0dad3ab40df74c7a5b24", "mvdiffusion"),
     "TripoSR": ("VAST-AI-Research/TripoSR", "107cefdc244c39106fa830359024f6a2f1c78871", "tsr"),
 }
 
@@ -87,6 +88,14 @@ def main():
     if not marker.is_file() or marker.read_text().strip() != fingerprint:
         subprocess.run([uv, "pip", "install", "--python", str(interpreter), "-r", str(requirements)], check=True)
         marker.write_text(fingerprint)
+    wonder_requirements = ROOT / "requirements-wonder3d.txt"
+    wonder_dependencies = ROOT / ".runtime/wonder3d-deps"
+    wonder_hash = hashlib.sha256(wonder_requirements.read_bytes()).hexdigest()
+    wonder_marker = wonder_dependencies / "meshtyic-requirements"
+    if not wonder_marker.is_file() or wonder_marker.read_text().strip() != wonder_hash:
+        subprocess.run([uv, "pip", "install", "--python", str(interpreter), "--target",
+                        str(wonder_dependencies), "--no-deps", "-r", str(wonder_requirements)], check=True)
+        wonder_marker.write_text(wonder_hash)
     install_sources()
 
     with socket.socket() as port_socket:

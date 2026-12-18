@@ -26,6 +26,15 @@ def generate_mesh(inputs, prompt, quality, target, progress, model="auto"):
         with BytesIO() as data:
             reference.save(data, format="PNG")
             inputs = {"front": data.getvalue()}
+    if model == "wonder3d-turbo":
+        from wonder3d_cpu import condition_views
+
+        if prompt or len(inputs) != 1:
+            raise ValueError("Otomatik pafta için tek bir tam boy ön görsel yükle.")
+        progress("Ön görsel pafta için hazırlanıyor…", stage="view-reference")
+        image = prepare_references(inputs)["front"]
+        inputs = condition_views(image, target, progress, quality)
+        model = "multiview-turbo"
     if model == "auto":
         model = "multiview" if len(inputs) > 1 else "standard"
     if model == "triposr":
@@ -41,7 +50,7 @@ def generate_mesh(inputs, prompt, quality, target, progress, model="auto"):
     _, _, multi, turbo = MODELS[model]
     if not multi:
         inputs = {"front": inputs["front"]}
-    progress("Referans görselleri hazırlanıyor…")
+    progress("Referans görselleri hazırlanıyor…", stage="references")
     images = prepare_references(inputs)
     if prompt:
         images["front"].save(target.parent / "reference.png")

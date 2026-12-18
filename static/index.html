@@ -23,6 +23,7 @@
         <option value="auto">Otomatik</option>
         <option value="multiview">2mv · Çok açılı</option>
         <option value="multiview-turbo">2mv Turbo · Çok açılı, daha hızlı</option>
+        <option value="wonder3d-turbo">Otomatik pafta → 2mv Turbo</option>
         <option value="standard">2.0 · Tek görsel</option>
         <option value="mini">2mini · Daha hafif</option>
         <option value="mini-turbo">2mini Turbo · Hafif ve hızlı</option>
@@ -43,6 +44,11 @@
       <progress id="progress-bar" max="100" aria-label="Mevcut aşama ilerlemesi"></progress>
       <div class="progress-time"><span id="progress-elapsed"></span><span id="progress-remaining"></span></div>
     </section>
+    <figure class="generated-sheet" id="generated-sheet" hidden>
+      <figcaption><span>Üretilen pafta</span><a id="sheet-download" download="pafta.png">PNG indir</a></figcaption>
+      <img id="sheet-image" alt="Üretilen karakterin ön, profil ve arka görünümleri">
+      <div class="sheet-views"><span>Ön</span><span>Profil</span><span>Arka</span></div>
+    </figure>
   </form>
   <div class="engine"><span class="engine-dot"></span><span id="engine-label">Motor bilgisi yükleniyor</span></div>
 </aside>

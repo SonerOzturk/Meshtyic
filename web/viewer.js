@@ -60,13 +60,15 @@ function times(job) {
   const parts = [];
   if (job.elapsed_seconds !== undefined) parts.push('Toplam ' + duration(job.elapsed_seconds));
   if (job.weight_seconds !== undefined) parts.push('Model dosyaları ' + duration(job.weight_seconds));
+  if (job.view_weight_seconds !== undefined) parts.push('Pafta dosyaları ' + duration(job.view_weight_seconds));
   if (job.geometry_seconds !== undefined) parts.push('Geometri ' + duration(job.geometry_seconds));
   return parts.join(' · ');
 }
 
 function updateButton() {
   const model = generatorModel.value;
-  generate.disabled = busy || !config.engine || (mode === 'text' && !config.text) || (model === 'triposr' && !config.triposr);
+  generate.disabled = busy || !config.engine || (mode === 'text' && !config.text) ||
+    (model === 'triposr' && !config.triposr) || (model === 'wonder3d-turbo' && !config.wonder3d);
   downloadWeights.disabled = busy || !config.engine || model === 'auto';
   downloadText.hidden = mode !== 'text';
   downloadText.disabled = busy || !config.text;
@@ -84,6 +86,7 @@ function modelHint() {
     auto: mode === 'text' ? '2.0, Stable Diffusion’ın oluşturduğu referansla çalışır.' : 'Ek açı varsa 2mv, tek görsel varsa 2.0.',
     multiview: 'Ön görünüm ve en az bir ek açı kullanır.',
     'multiview-turbo': 'Aynı açılarla 5 üretim adımı kullanır.',
+    'wonder3d-turbo': config.wonder3d ? 'Tek ön görselden yerelde üç açı üretir. Dengeli ayarda pafta 12 adım sürer.' : 'Pafta motoru için güncel Meshtyic başlatıcısını aç.',
     standard: 'Ön görünümü kullanır.',
     mini: 'Ön görünümü kullanır. Ağırlığı yaklaşık 3,8 GB.',
     'mini-turbo': 'Ön görünümü ve 5 üretim adımı kullanır.',
@@ -100,7 +103,7 @@ function selectMode(next) {
     byId(tab + '-form').hidden = tab !== next;
   }
   for (const option of generatorModel.options) {
-    option.disabled = next === 'text' && option.value.startsWith('multiview');
+    option.disabled = next === 'text' && (option.value.startsWith('multiview') || option.value === 'wonder3d-turbo');
   }
   if (generatorModel.selectedOptions[0].disabled) generatorModel.value = 'auto';
   modelHint();
@@ -327,6 +330,12 @@ async function followJob(id) {
       link.hidden = false;
       displayedJob = id;
       displayedFilename = job.filename;
+      const figure = byId('generated-sheet');
+      figure.hidden = !job.sheet;
+      if (job.sheet) {
+        byId('sheet-image').src = job.sheet;
+        byId('sheet-download').href = job.sheet;
+      }
       saved.value = id;
       byId('model-title').textContent = job.name || (job.filename === 'karakter-renkli.glb' ? 'Renklendirilmiş model' : 'Üretilen model');
       try {
@@ -364,7 +373,8 @@ byId('generator').onsubmit = async event => {
   body.set('quality', byId('quality').value);
   body.set('model', generatorModel.value);
   if (mode === 'image') {
-    for (const [slot, file] of Object.entries(views)) body.set(slot, file);
+    if (generatorModel.value === 'wonder3d-turbo') body.set('front', views.front);
+    else for (const [slot, file] of Object.entries(views)) body.set(slot, file);
   } else body.set('prompt', prompt);
   await submitJob('/api/jobs', body);
 };

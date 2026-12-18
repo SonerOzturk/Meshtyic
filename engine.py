@@ -76,8 +76,8 @@ def generate_mesh(inputs, prompt, quality, target, progress, model="auto", text_
 
     sampling_hook = pipeline.model.register_forward_pre_hook(begin_geometry)
 
-    def step_progress(_, step, *__):
-        completed = min(int(step) + 1, steps)
+    def step_progress(step_index, _timestep, _outputs):
+        completed = min(int(step_index) + 1, steps)
         if completed == steps:
             progress("Yüzey ağı çıkarılıyor…", stage="mesh-export")
         else:

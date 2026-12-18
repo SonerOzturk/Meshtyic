@@ -54,3 +54,5 @@ Kurulu Forma3D klasöründe aşağıdaki komutla karakter paftasını ver. Dosya
 ```
 
 Her iki varyant da aynı kırpılmış görselleri, tohum değerini ve geometri çözünürlüğünü kullanır. Dengeli ayarda Standart 30, Turbo 5 örnekleme adımı çalıştırır. Modeller belleğe sırayla yüklenir. Geometri süresi ağırlıkların indirilmesini ve modelin belleğe yüklenmesini dışarıda bırakır. Çıktı GLB’leri uygulamadaki **Kayıtlı model** listesinde karşılaştırma adlarıyla, zamanlama raporu ise `karsilastirmalar` klasöründe görünür.
+
+Eski TripoSR modelleri önizlemede yatay görünürse **TripoSR’ı dikleştir** ile yeni bir `karakter-dik.glb` oluşturabilirsin. Yeni TripoSR çıktıları dik yönde ve yüzey normalleriyle kaydedilir.

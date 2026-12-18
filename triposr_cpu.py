@@ -9,6 +9,26 @@ REVISION = "5b521936b01fbe1890f6f9baed0254ab6351c04a"
 RESOLUTIONS = {"draft": 80, "balanced": 112, "detail": 160}
 
 
+def orient_glb(model, target):
+    from trimesh.transformations import rotation_matrix
+    from math import pi
+
+    # TripoSR uses +Z up. glTF and the viewer use +Y up.
+    model.apply_transform(rotation_matrix(-pi / 2, (1, 0, 0)))
+    pending = target.with_suffix(".tmp")
+    model.export(pending, file_type="glb", include_normals=True)
+    pending.replace(target)
+
+
+def reorient_triposr(source, target):
+    from trimesh import load_scene
+
+    scene = load_scene(source, process=False)
+    if scene.is_empty:
+        raise ValueError("GLB dosyasında döndürülebilecek geometri yok.")
+    orient_glb(scene, target)
+
+
 def generate_triposr(image, quality, target, progress):
     source = ROOT / "TripoSR"
     if not (source / "tsr/system.py").is_file():
@@ -44,9 +64,7 @@ def generate_triposr(image, quality, target, progress):
         if mesh.is_empty:
             raise RuntimeError("TripoSR geçerli geometri üretmedi.")
         mesh.fix_normals()
-        pending = target.with_suffix(".tmp")
-        mesh.export(pending, file_type="glb")
-        pending.replace(target)
+        orient_glb(mesh, target)
         return round(monotonic() - geometry_start)
     finally:
         sys.path.remove(str(source))

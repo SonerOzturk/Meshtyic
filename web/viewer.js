@@ -7,6 +7,7 @@ const byId = id => document.getElementById(id);
 const status = byId('status');
 const generate = byId('generate');
 const paint = byId('paint');
+const upright = byId('upright');
 const saved = byId('saved-model');
 const importer = byId('import-glb');
 const generatorModel = byId('generation-model');
@@ -17,6 +18,7 @@ let mode = 'image';
 let config = {};
 let busy = false;
 let displayedJob = null;
+let displayedFilename = null;
 
 function report(message, error = false) {
   status.textContent = message;
@@ -70,6 +72,8 @@ function updateButton() {
   downloadText.disabled = busy || !config.text;
   paint.hidden = !displayedJob || mode !== 'image';
   paint.disabled = busy || !config.engine;
+  upright.hidden = !displayedJob || displayedFilename === 'karakter-dik.glb';
+  upright.disabled = busy || !config.engine;
   saved.disabled = busy || saved.options.length < 2;
   importer.disabled = busy || !config.engine;
 }
@@ -322,6 +326,7 @@ async function followJob(id) {
       link.download = job.filename || 'karakter.glb';
       link.hidden = false;
       displayedJob = id;
+      displayedFilename = job.filename;
       saved.value = id;
       byId('model-title').textContent = job.name || (job.filename === 'karakter-renkli.glb' ? 'Renklendirilmiş model' : 'Üretilen model');
       try {
@@ -372,6 +377,12 @@ paint.onclick = async () => {
   await submitJob('/api/jobs/' + displayedJob + '/paint', body);
 };
 
+upright.onclick = () => {
+  if (!upright.disabled && displayedJob) {
+    return submitJob('/api/jobs/' + displayedJob + '/upright', new FormData());
+  }
+};
+
 saved.onchange = async () => {
   if (!saved.value || busy) {
     saved.value = displayedJob || '';
@@ -399,7 +410,7 @@ updateButton();
 json('/api/config').then(async result => {
   config = result;
   busy = result.engine;
-  byId('engine-label').textContent = result.preview ? 'Önizleme modu' : result.engine ? 'Hunyuan3D · Yerel CPU' : 'Yerel model kurulumu gerekiyor';
+  byId('engine-label').textContent = result.preview ? 'Önizleme modu' : result.engine ? 'Yerel CPU' : 'Yerel model kurulumu gerekiyor';
   selectMode(mode);
   if (!result.engine) return;
   byId('library').hidden = false;

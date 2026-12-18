@@ -15,6 +15,7 @@ from flask import Flask, abort, jsonify, request, send_file
 
 from engine import MODELS, QUALITY, color_mesh, generate_mesh
 from local_models import download_model
+from triposr_cpu import reorient_triposr
 
 
 ROOT = Path(__file__).resolve().parent
@@ -29,7 +30,8 @@ PACKAGE = [
     *STANDALONE,
 ]
 UPDATE = ["server.py", "engine.py", "paint.py", "karsilastir.py", "static/index.html", "static/style.css", "static/viewer.js", "static/pafta.json", "requirements.txt", "kur-mac.sh", *STANDALONE]
-MODEL_NAMES = ("karakter-renkli.glb", "karakter.glb")
+UPRIGHT_MODEL = "karakter-dik.glb"
+MODEL_NAMES = ("karakter-renkli.glb", "karakter.glb", UPRIGHT_MODEL)
 
 
 def create_app(preview=False, text_enabled=True):
@@ -83,8 +85,8 @@ def create_app(preview=False, text_enabled=True):
                 job["step_sampled_at"] = monotonic()
             job.update(state=state, message=message, **fields)
 
-    def run(job_id, inputs, prompt, quality, source, model):
-        filename = MODEL_NAMES[0] if source else MODEL_NAMES[1]
+    def run(job_id, inputs, prompt, quality, source, model, upright):
+        filename = UPRIGHT_MODEL if upright or model == "triposr" else MODEL_NAMES[0] if source else MODEL_NAMES[1]
         target = data / job_id / filename
         def progress(message, **fields):
             update(job_id, "running", message, **fields)
@@ -92,8 +94,14 @@ def create_app(preview=False, text_enabled=True):
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             fields = {}
-            if source:
+            message = "GLB hazır."
+            if upright:
+                progress("TripoSR modelinin yönü düzeltiliyor…")
+                reorient_triposr(source, target)
+                message = "Dikleştirilmiş GLB hazır."
+            elif source:
                 color_mesh(source, inputs, target, progress)
+                message = "Renkli GLB hazır."
             else:
                 fields["geometry_seconds"] = generate_mesh(inputs, prompt, quality, target, progress, model=model)
         except Exception as error:
@@ -101,8 +109,7 @@ def create_app(preview=False, text_enabled=True):
             message = str(error) if isinstance(error, (ValueError, RuntimeError)) else "3D motoru çalışamadı. Terminaldeki hata ayrıntısını kontrol et."
             update(job_id, "error", message, finished_at=monotonic())
         else:
-            update(job_id, "done", "Renkli GLB hazır." if source else "GLB hazır.",
-                   finished_at=monotonic(), **fields)
+            update(job_id, "done", message, finished_at=monotonic(), **fields)
 
     def read_views():
         inputs = {}
@@ -116,14 +123,14 @@ def create_app(preview=False, text_enabled=True):
             raise ValueError("Önden görünüm ekle.")
         return inputs
 
-    def enqueue(inputs, prompt="", quality=None, source=None, model="auto"):
+    def enqueue(inputs, prompt="", quality=None, source=None, model="auto", upright=False):
         with lock:
             active_id = next((key for key, job in jobs.items() if job["state"] == "running"), None)
             if active_id:
                 return jsonify(id=active_id)
             job_id = uuid4().hex
             jobs[job_id] = {"state": "running", "message": "İşlem başlatılıyor…", "started_at": monotonic()}
-        pool.submit(run, job_id, inputs, prompt, quality, source, model)
+        pool.submit(run, job_id, inputs, prompt, quality, source, model, upright)
         return jsonify(id=job_id), 202
 
     @app.get("/")
@@ -239,6 +246,19 @@ def create_app(preview=False, text_enabled=True):
             return enqueue(read_views(), source=source)
         except ValueError as error:
             return jsonify(error=str(error)), 400
+
+    @app.post("/api/jobs/<job_id>/upright")
+    def upright_model(job_id):
+        if preview:
+            return jsonify(error="Yön düzeltme yerel uygulamada çalışır."), 503
+        if request.headers.get("X-Forma-Request") != "local":
+            return jsonify(error="İsteği uygulamanın içinden başlat."), 403
+        source = saved_model(job_id)
+        if source is None:
+            return jsonify(error="Dikleştirilecek model bulunamadı."), 404
+        if source.name == UPRIGHT_MODEL:
+            return jsonify(error="Model zaten düzeltilmiş yönde kaydedildi."), 400
+        return enqueue({}, source=source, upright=True)
 
     @app.get("/api/jobs/latest")
     def latest_job():

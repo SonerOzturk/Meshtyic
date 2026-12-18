@@ -64,7 +64,7 @@ def main():
     parser.add_argument("--quality", choices=QUALITY, default="balanced")
     args = parser.parse_args()
     if not (ROOT / "Hunyuan3D-2").is_dir():
-        parser.exit(1, "Önce Forma 3D kurulumunu tamamla.\n")
+        parser.exit(1, "Önce Meshtyic kurulumunu tamamla.\n")
     try:
         inputs = crop_sheet(args.pafta.expanduser())
     except (OSError, ValueError) as error:

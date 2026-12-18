@@ -31,5 +31,5 @@ if [ "${1:-}" = "--triposr" ]; then
   .venv/bin/python standalone.py --sources-only
 fi
 
-printf '%s\n' 'Forma 3D çalışıyor. Tarayıcıda http://127.0.0.1:3000 adresini aç.'
+printf '%s\n' 'Meshtyic çalışıyor. Tarayıcıda http://127.0.0.1:3000 adresini aç.'
 exec .venv/bin/python server.py "$@"

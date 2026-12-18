@@ -1,13 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 
 const byId = id => document.getElementById(id);
 const status = byId('status');
 const generate = byId('generate');
 const paint = byId('paint');
-const upright = byId('upright');
 const saved = byId('saved-model');
 const importer = byId('import-glb');
 const generatorModel = byId('generation-model');
@@ -16,15 +14,17 @@ const downloadText = byId('download-text');
 const deleteText = byId('delete-text');
 const deleteSaved = byId('delete-saved');
 const textModel = byId('text-model');
-const generateImage = byId('generate-image');
 const chooseCheckpoint = byId('choose-checkpoint');
 const checkpointBridge = window.webkit?.messageHandlers?.chooseCheckpoint;
 const views = {};
+const workflowTitles = { image: 'Görselden 3D', text: 'Metinden 3D', 'text-image': 'Metinden görsel' };
+const prompts = { text: '', 'text-image': '' };
 let mode = 'image';
 let config = {};
 let busy = false;
 let displayedJob = null;
-let displayedFilename = null;
+let displayedModel = null;
+let displayedImage = null;
 let textModels = [];
 
 function report(message, error = false) {
@@ -74,26 +74,26 @@ function times(job) {
 
 function updateButton() {
   const model = generatorModel.value;
-  generate.disabled = busy || !config.engine || (mode === 'text' && !config.text) ||
-    (model === 'triposr' && !config.triposr) || (model === 'wonder3d-turbo' && !config.wonder3d);
-  downloadWeights.disabled = busy || !config.engine || model === 'auto';
   const textChoice = textModels.find(model => model.id === textModel.value);
+  const textUnavailable = !config.text || Boolean(textChoice?.custom && !textChoice.ready);
+  const geometryUnavailable = (model === 'triposr' && !config.triposr) ||
+    (model === 'wonder3d-turbo' && !config.wonder3d);
+  generate.disabled = busy || !config.engine || (mode !== 'image' && textUnavailable) ||
+    (mode !== 'text-image' && geometryUnavailable);
+  downloadWeights.disabled = busy || !config.engine || model === 'auto';
   downloadText.hidden = Boolean(textChoice?.custom);
   downloadText.disabled = busy || !config.text || !textChoice || textChoice.ready;
   deleteText.disabled = busy || !config.text || (!textChoice?.ready && !textChoice?.custom);
   deleteText.textContent = textChoice?.custom ? 'Listeden kaldır' : 'Ağırlıkları sil';
   textModel.disabled = busy || !config.text;
-  generateImage.disabled = busy || !config.text || Boolean(textChoice?.custom && !textChoice.ready);
   chooseCheckpoint.hidden = !checkpointBridge;
   chooseCheckpoint.disabled = busy || !config.text;
   byId('add-checkpoint').disabled = busy || !config.text;
-  deleteSaved.hidden = !displayedJob;
+  deleteSaved.hidden = mode === 'text-image' || !displayedJob;
   deleteSaved.disabled = busy || !config.engine;
   byId('text-model-state').textContent = textChoice ? (textChoice.ready ? 'Yüklü' : textChoice.custom ? 'Dosya bulunamadı' : 'İndirilebilir') : '';
   paint.hidden = !displayedJob || mode !== 'image';
   paint.disabled = busy || !config.engine;
-  upright.hidden = !displayedJob || displayedFilename === 'karakter-dik.glb';
-  upright.disabled = busy || !config.engine;
   saved.disabled = busy || saved.options.length < 2;
   importer.disabled = busy || !config.engine;
 }
@@ -115,22 +115,32 @@ function modelHint() {
 generatorModel.onchange = () => { modelHint(); updateButton(); };
 
 function selectMode(next) {
+  const imageOnly = next === 'text-image';
+  const prompt = byId('prompt');
+  if (mode !== 'image') prompts[mode] = prompt.value;
   mode = next;
-  for (const tab of ['image', 'text']) {
+  for (const tab of Object.keys(workflowTitles)) {
     byId(tab + '-tab').setAttribute('aria-pressed', tab === next);
-    byId(tab + '-form').hidden = tab !== next;
   }
+  byId('image-form').hidden = next !== 'image';
+  byId('text-form').hidden = next === 'image';
+  byId('library').hidden = imageOnly || !config.engine;
+  byId('geometry-model').hidden = imageOnly;
+  byId('geometry-quality').hidden = imageOnly;
+  byId('workflow-title').textContent = workflowTitles[next];
+  byId('prompt-label').textContent = imageOnly ? 'Görsel tarifi' : 'Karakter tarifi';
+  if (next !== 'image') prompt.value = prompts[next];
+  generate.textContent = imageOnly ? 'Görsel üret' : '3D model üret';
   for (const option of generatorModel.options) {
     option.disabled = next === 'text' && (option.value.startsWith('multiview') || option.value === 'wonder3d-turbo');
   }
   if (generatorModel.selectedOptions[0].disabled) generatorModel.value = 'auto';
   modelHint();
-  report(next === 'text' && !config.text ? 'Yerel metin üretimi önizlemede kapalı.' : (config.preview ? 'Üretim, Mac’e kurulan sürümde çalışır.' : ''));
-  updateButton();
-  if (next === 'text' && config.text) refreshTextModels().catch(error => report(error.message, true));
+  if (!busy) report(config.preview ? 'Üretim, kurulu Meshtyic uygulamasında çalışır.' : '');
+  updateStage();
+  if (next !== 'image' && config.text) refreshTextModels().catch(error => report(error.message, true));
 }
-byId('image-tab').onclick = () => selectMode('image');
-byId('text-tab').onclick = () => selectMode('text');
+for (const tab of Object.keys(workflowTitles)) byId(tab + '-tab').onclick = () => selectMode(tab);
 
 function setImage(slot, file) {
   if (!file) return;
@@ -226,38 +236,7 @@ grid.material.opacity = .23;
 grid.position.y = -.005;
 scene.add(grid);
 
-function sample() {
-  const group = new THREE.Group();
-  const shell = new THREE.MeshStandardMaterial({ color: 0x9b84df, roughness: .3, metalness: .15 });
-  const edge = new THREE.MeshStandardMaterial({ color: 0xd1bcfc, roughness: .43 });
-  const face = new THREE.MeshStandardMaterial({ color: 0x201931, roughness: .28 });
-  const eyes = new THREE.MeshStandardMaterial({ color: 0xf8ddff, emissive: 0xe6bdff, emissiveIntensity: .6 });
-  function piece(material, dimensions, position, radius = .08) {
-    const mesh = new THREE.Mesh(new RoundedBoxGeometry(...dimensions, 4, radius), material);
-    mesh.position.set(...position);
-    group.add(mesh);
-    return mesh;
-  }
-  piece(shell, [1.52, 1.04, .94], [0, 1.91, 0], .25);
-  piece(face, [1.29, .73, .12], [0, 1.91, .459], .21);
-  for (const sign of [-1, 1]) {
-    piece(eyes, [.17, .26, .05], [.29 * sign, 1.99, .53], .075);
-    piece(edge, [.24, .41, .52], [.78 * sign, 1.91, -.02], .115);
-    piece(edge, [.28, .53, .36], [.65 * sign, .91, 0], .13).rotation.z = .24 * sign;
-    piece(shell, [.39, .27, .59], [.27 * sign, .19, .03], .115);
-  }
-  piece(eyes, [.235, .047, .039], [0, 1.76, .532], .018);
-  piece(shell, [.95, .78, .69], [0, .85, 0], .2);
-  piece(edge, [.61, .38, .07], [0, .87, .335], .09);
-  piece(face, [.39, .12, .065], [0, .87, .386], .045);
-  piece(edge, [.08, .26, .08], [0, 2.5, 0], .035);
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(.12, 22, 12), eyes);
-  ball.position.set(0, 2.66, 0);
-  group.add(ball);
-  return group;
-}
-let activeModel = sample();
-scene.add(activeModel);
+let activeModel = null;
 
 if (renderer) {
   new ResizeObserver(() => {
@@ -267,7 +246,11 @@ if (renderer) {
     camera.aspect = width / height;
     camera.updateProjectionMatrix();
   }).observe(viewport);
-  renderer.setAnimationLoop(() => { controls.update(); renderer.render(scene, camera); });
+  renderer.setAnimationLoop(() => {
+    if (viewport.hidden) return;
+    controls.update();
+    renderer.render(scene, camera);
+  });
 }
 
 async function showModel(url) {
@@ -287,18 +270,20 @@ async function showModel(url) {
 }
 
 function replaceModel(next) {
-  scene.remove(activeModel);
-  const disposed = new Set();
-  activeModel.traverse(object => {
-    for (const resource of [object.geometry, ...[].concat(object.material ?? [])]) {
-      if (resource && !disposed.has(resource)) {
-        disposed.add(resource);
-        resource.dispose();
+  if (activeModel) {
+    scene.remove(activeModel);
+    const disposed = new Set();
+    activeModel.traverse(object => {
+      for (const resource of [object.geometry, ...[].concat(object.material ?? [])]) {
+        if (resource && !disposed.has(resource)) {
+          disposed.add(resource);
+          resource.dispose();
+        }
       }
-    }
-  });
+    });
+  }
   activeModel = next;
-  scene.add(activeModel);
+  if (activeModel) scene.add(activeModel);
   resetCamera();
 }
 
@@ -404,12 +389,10 @@ deleteText.onclick = () => deleteFile('/api/text-models/' + textModel.value,
 deleteSaved.onclick = () => deleteFile('/api/jobs/' + displayedJob,
   'Seçili GLB ve ona ait üretilen pafta dosyaları silinecek.', async () => {
     displayedJob = null;
-    displayedFilename = null;
-    byId('download').hidden = true;
-    byId('generated-sheet').hidden = true;
-    byId('model-title').textContent = 'Stüdyo örneği';
+    displayedModel = null;
     drawProgress(null);
-    replaceModel(sample());
+    replaceModel(null);
+    updateStage();
     await refreshLibrary();
   });
 
@@ -421,6 +404,28 @@ async function refreshLibrary() {
     saved.add(new Option(model.name + ' · ' + date + ' · ' + model.id.slice(0, 5), model.id));
   }
   saved.value = displayedJob || '';
+  updateButton();
+}
+
+function updateStage() {
+  const imageOnly = mode === 'text-image';
+  const model = imageOnly ? null : displayedModel;
+  const image = imageOnly ? displayedImage : null;
+  const link = byId('download');
+  byId('stage').classList.toggle('image-stage', imageOnly);
+  byId('viewport').hidden = !model;
+  byId('stage-controls').hidden = !model || !activeModel;
+  byId('image-viewer').hidden = !image;
+  byId('empty-stage').hidden = Boolean(model || image);
+  byId('empty-message').textContent = imageOnly ? 'Ürettiğin görsel burada görünür.' : 'Ürettiğin veya açtığın model burada görünür.';
+  byId('model-title').textContent = image ? 'Üretilen görsel' : model?.title || (imageOnly ? 'Görsel önizleme' : '3D önizleme');
+  link.hidden = !(image || model);
+  if (image || model) {
+    link.href = image || model.url;
+    link.download = image ? 'imaj.png' : model.filename;
+    link.textContent = image ? '↓ PNG indir' : '↓ GLB indir';
+  }
+  byId('generated-sheet').hidden = !model?.sheet;
   updateButton();
 }
 
@@ -441,42 +446,29 @@ async function followJob(id) {
     drawProgress(job);
     if (job.state === 'error') throw new Error(job.message + ' ' + times(job));
     if (job.state === 'done') {
-      const link = byId('download');
-      byId('image-viewer').hidden = !job.image;
-      viewport.hidden = Boolean(job.image);
-      byId('reset').hidden = Boolean(job.image);
-      byId('viewport-tip').hidden = Boolean(job.image);
       if (job.image) {
-        displayedJob = null;
-        displayedFilename = null;
-        byId('generated-sheet').hidden = true;
+        displayedImage = job.image;
         byId('rendered-image').src = job.image;
-        byId('model-title').textContent = 'Üretilen imaj';
-        link.href = job.image;
-        link.download = 'imaj.png';
-        link.textContent = '↓ PNG indir';
-        link.hidden = false;
+        updateStage();
         report(job.message + ' ' + times(job));
         return;
       }
-      link.href = job.model;
-      link.download = job.filename || 'karakter.glb';
-      link.textContent = '↓ GLB indir';
-      link.hidden = false;
       displayedJob = id;
-      displayedFilename = job.filename;
-      const figure = byId('generated-sheet');
-      figure.hidden = !job.sheet;
+      displayedModel = {
+        url: job.model, filename: job.filename || 'karakter.glb', sheet: job.sheet,
+        title: job.name || (job.filename === 'karakter-renkli.glb' ? 'Renklendirilmiş model' : 'Üretilen model'),
+      };
       if (job.sheet) {
         byId('sheet-image').src = job.sheet;
         byId('sheet-download').href = job.sheet;
       }
       saved.value = id;
-      byId('model-title').textContent = job.name || (job.filename === 'karakter-renkli.glb' ? 'Renklendirilmiş model' : 'Üretilen model');
+      replaceModel(null);
       try {
         await showModel(job.model);
         report(job.message + ' ' + times(job));
       } catch { report('GLB hazır. 3D önizleme açılamadı. ' + times(job), true); }
+      updateStage();
       return;
     }
     report(job.message);
@@ -502,11 +494,11 @@ byId('generator').onsubmit = async event => {
   if (busy || generate.disabled) return;
   if (mode === 'image' && !views.front) return report('Önden görünüm ekle.', true);
   const prompt = byId('prompt').value.trim();
-  if (mode === 'text' && !prompt) return report('Karakterin için bir tarif yaz.', true);
+  if (mode !== 'image' && !prompt) return report('Üretim için bir tarif yaz.', true);
   const body = new FormData();
   body.set('mode', mode);
   body.set('quality', byId('quality').value);
-  body.set('model', generatorModel.value);
+  if (mode !== 'text-image') body.set('model', generatorModel.value);
   if (mode === 'image') {
     if (generatorModel.value === 'wonder3d-turbo') body.set('front', views.front);
     else for (const [slot, file] of Object.entries(views)) body.set(slot, file);
@@ -516,7 +508,8 @@ byId('generator').onsubmit = async event => {
 
 function addImageOptions(body, prompt) {
   const options = { width: 'image-width', height: 'image-height', steps: 'image-steps',
-    guidance_scale: 'image-guidance', seed: 'image-seed' };
+    guidance_scale: 'image-guidance', seed: 'image-seed', sampler: 'image-sampler',
+    clip_skip: 'image-clip-skip', noise: 'image-noise' };
   for (const [key, id] of Object.entries(options)) {
     const field = byId(id);
     if (!field.value || !field.reportValidity()) {
@@ -526,20 +519,10 @@ function addImageOptions(body, prompt) {
     body.set(key, field.value);
   }
   body.set('prompt', prompt);
+  body.set('negative_prompt', byId('image-negative').value.trim());
   body.set('text_model', textModel.value);
   return true;
 }
-
-generateImage.onclick = async () => {
-  if (generateImage.disabled || busy) return;
-  const prompt = byId('prompt').value.trim();
-  if (!prompt) return report('İmaj için bir tarif yaz.', true);
-  const body = new FormData();
-  body.set('mode', 'text-image');
-  body.set('quality', byId('quality').value);
-  if (!addImageOptions(body, prompt)) return;
-  await submitJob('/api/jobs', body);
-};
 
 paint.onclick = async () => {
   if (busy || !displayedJob) return;
@@ -547,12 +530,6 @@ paint.onclick = async () => {
   const body = new FormData();
   for (const [slot, file] of Object.entries(views)) body.set(slot, file);
   await submitJob('/api/jobs/' + displayedJob + '/paint', body);
-};
-
-upright.onclick = () => {
-  if (!upright.disabled && displayedJob) {
-    return submitJob('/api/jobs/' + displayedJob + '/upright', new FormData());
-  }
 };
 
 saved.onchange = async () => {
@@ -585,11 +562,13 @@ json('/api/config').then(async result => {
   byId('engine-label').textContent = result.preview ? 'Önizleme modu' : result.engine ? 'Yerel CPU' : 'Yerel model kurulumu gerekiyor';
   selectMode(mode);
   if (!result.engine) return;
-  byId('library').hidden = false;
   try {
-    const [{ id }] = await Promise.all([json('/api/jobs/latest'), refreshLibrary()]);
-    if (id) await followJob(id);
-    if (id && saved.value !== id) await refreshLibrary();
+    const [job] = await Promise.all([json('/api/jobs/latest'), refreshLibrary()]);
+    if (job.state === 'running') {
+      selectMode(job.workflow || mode);
+      await followJob(job.id);
+      if (displayedJob) await refreshLibrary();
+    }
   } catch (error) { report(error.message, true); }
   finally { busy = false; updateButton(); }
 }).catch(() => report('Uygulama sunucusuna erişilemedi.', true));

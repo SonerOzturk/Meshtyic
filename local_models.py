@@ -11,6 +11,20 @@ TEXT_MODELS = {
                    "451f4fe16113bff5a5d2269ed5ad43b0592e9a14"),
     "dreamshaper-8": ("DreamShaper 8", "Lykon/dreamshaper-8", "a7e52b98680b1ba8ff7bce97c7f9f2e2e5337917"),
 }
+TEXT_DEFAULTS = {
+    "width": 512, "height": 512, "steps": 25, "guidance_scale": 7.5, "seed": 12345,
+    "sampler": "karras", "negative_prompt": "", "clip_skip": 1, "noise": "diffusionbee",
+}
+TEXT_SAMPLERS = {
+    "karras": ("DPMSolverMultistepScheduler", {"use_karras_sigmas": True, "solver_order": 2,
+                                               "algorithm_type": "dpmsolver++", "solver_type": "midpoint",
+                                               "lower_order_final": False}),
+    "ddim": ("DDIMScheduler", {}),
+    "lmsd": ("LMSDiscreteScheduler", {}),
+    "pndm": ("PNDMScheduler", {"skip_prk_steps": True}),
+    "euler": ("EulerDiscreteScheduler", {"timestep_spacing": "linspace"}),
+    "euler-a": ("EulerAncestralDiscreteScheduler", {"timestep_spacing": "linspace"}),
+}
 
 
 def registered_checkpoints(registry):
@@ -113,6 +127,8 @@ def download_model(model):
 
 
 def render_text(prompt, progress, model="local-text", checkpoint=None, options=None, for_3d=True):
+    import diffusers
+    import numpy as np
     import torch
     from diffusers import StableDiffusionPipeline
     from huggingface_hub import snapshot_download
@@ -134,22 +150,35 @@ def render_text(prompt, progress, model="local-text", checkpoint=None, options=N
         pipeline = StableDiffusionPipeline.from_pretrained(
             path, variant="fp16", torch_dtype=torch.float32, use_safetensors=True, local_files_only=True,
         )
-    settings = {"width": 384, "height": 384, "steps": 16, "guidance_scale": 7.5, "seed": 12345}
-    settings.update(options or {})
+    settings = {**TEXT_DEFAULTS, **(options or {})}
+    if settings["sampler"] != "model":
+        scheduler_name, overrides = TEXT_SAMPLERS[settings["sampler"]]
+        scheduler = getattr(diffusers, scheduler_name)
+        pipeline.scheduler = scheduler.from_config(pipeline.scheduler.config, **overrides)
+
+    latents = None
+    if settings["noise"] == "diffusionbee":
+        scale = pipeline.vae_scale_factor
+        shape = (1, settings["height"] // scale, settings["width"] // scale, pipeline.unet.config.in_channels)
+        noise = np.random.RandomState(settings["seed"]).standard_normal(shape).astype(np.float32)
+        latents = torch.from_numpy(noise).permute(0, 3, 1, 2).contiguous()
     steps = settings["steps"]
     progress("Metinden referans görseli oluşturuluyor…", stage="text-image", total_steps=steps)
 
-    def render_progress(_, step, __, tensors):
-        if step + 1 == steps:
+    def render_progress(pipe, step, _timestep, tensors):
+        if step + 1 == pipe.num_timesteps:
             progress("Referans görseli hazırlanıyor…", stage="text-decode")
         else:
-            progress("Metinden referans görseli oluşturuluyor…", stage="text-image", completed_steps=step + 1)
+            progress("Metinden referans görseli oluşturuluyor…", stage="text-image",
+                     completed_steps=step + 1, total_steps=pipe.num_timesteps)
         return tensors
 
     description = prompt + ", stylized collectible toy, entire subject in frame, front view, isolated on a plain background" if for_3d else prompt
     result = pipeline(
         description, width=settings["width"], height=settings["height"], num_inference_steps=steps,
+        negative_prompt=settings["negative_prompt"] or None, clip_skip=settings["clip_skip"] - 1 or None,
         guidance_scale=settings["guidance_scale"], callback_on_step_end=render_progress,
+        latents=latents,
         generator=torch.Generator(device="cpu").manual_seed(settings["seed"]),
     )
     if result.nsfw_content_detected and result.nsfw_content_detected[0]:

@@ -14,3 +14,39 @@ main{display:grid;grid-template-columns:minmax(300px,353px) minmax(0,1fr);min-he
 .generated-sheet{margin:0 0 15px;padding:10px;border-radius:9px;border:1px solid #4c4059;background:#211b2b}.generated-sheet figcaption,.sheet-views{display:flex;justify-content:space-between;font-size:11px;gap:8px}.generated-sheet figcaption{margin-bottom:8px;font-weight:650}.generated-sheet figcaption a{color:#c5adf8}.generated-sheet img{display:block;width:100%;border-radius:4px}.sheet-views span{flex:1;text-align:center;margin-top:5px;color:#c1b6cd}
 .text-library{margin-top:14px;padding:10px;border-radius:9px;border:1px solid #4c4059}.text-library select{display:block;width:100%;padding:7px;margin-top:6px;background:#201c29;color:#e7dcf0;border:1px solid #40364a;border-radius:7px}.text-library small,.text-library details{display:block;margin-top:7px;color:#beb0c8;font-size:11px}.text-library summary{cursor:pointer}.text-library code{display:block;margin-top:6px;overflow-wrap:anywhere;user-select:text}.model-actions #delete-saved{color:#ffc6ce}dialog{width:min(380px,calc(100% - 28px));border:1px solid #62546e;border-radius:12px;background:#241c2e;color:#fff;padding:19px}dialog::backdrop{background:#0b0712a8}dialog h2{margin:0;font-size:18px}dialog p{margin:9px 0 16px;color:#d8ccdf;font-size:13px}dialog form div{display:flex;justify-content:flex-end;gap:9px}dialog button{padding:7px 11px;background:#3d304b;color:#f3e7f8;border:1px solid #645470;border-radius:7px}dialog button[value=delete]{background:#623747;color:#ffdce4}
 .image-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.image-options label{font-size:11px;color:#cdbfd6}.image-options input,#checkpoint-path{display:block;width:100%;margin-top:4px;padding:6px;background:#1b1622;color:#f3e8f8;border:1px solid #4b3c5a;border-radius:6px;font-size:12px}.checkpoint-button{margin-top:8px;background:#2f253d;color:#e9daf7;border:1px solid #554466;border-radius:6px;padding:6px 9px;font-size:11px}.text-library #checkpoint-manual label{display:block;margin-top:8px;font-size:11px}#image-viewer{position:absolute;inset:75px 18px 48px;display:grid;place-items:center;overflow:hidden}#image-viewer img{display:block;max-width:100%;max-height:100%;object-fit:contain;border-radius:9px}
+.image-options select{display:block;width:100%;min-width:0;margin-top:4px;padding:6px;background:#1b1622;color:#f3e8f8;border:1px solid #4b3c5a;border-radius:6px;font-size:12px}
+.image-options .negative-prompt{grid-column:1/-1}
+
+header{background:#131118}
+.brand{gap:9px;font-size:21px;letter-spacing:-.6px}
+main{grid-template-columns:minmax(350px,400px) minmax(0,1fr);height:calc(100vh - 69px);height:calc(100dvh - 69px)}
+.editor{overflow:hidden;min-height:0;padding:0}
+.editor-fields{flex:1;min-height:0;overflow:auto;padding:25px 27px 0;scrollbar-color:#494050 transparent}
+.tabs{display:grid;grid-template-columns:1fr 1fr 1.22fr;margin-bottom:22px}
+.tabs button{min-width:0;padding:9px 4px;font-size:11px;white-space:nowrap}
+.intro{margin:0 0 17px}
+.intro h1{font-size:25px}
+.library{padding:9px 11px;border:1px solid #383140;border-radius:9px;background:#1a1720}
+.library summary{cursor:pointer;color:#e3d9ef;font-size:12px;font-weight:650}
+.library[open] summary{margin-bottom:13px}
+.status:empty{min-height:0;margin:0}
+#generator{margin-bottom:16px}
+.stage{min-height:0;background:radial-gradient(ellipse at 52% 46%,#2b2238 0%,#1c1825 47%,#141219 83%)}
+.stage.image-stage{background:radial-gradient(ellipse at center,#272233,#15131b 79%)}
+.stage-top{padding-bottom:15px;border-bottom:1px solid #392f43;align-items:center}
+.stage h2{margin:0;color:#eee6f6;font-size:15px;font-weight:650;letter-spacing:0}
+.empty-stage{position:absolute;inset:72px 16px 48px;display:grid;align-content:center;justify-items:center;gap:12px;pointer-events:none}
+.empty-stage img{opacity:.8;filter:drop-shadow(0 10px 23px #130f1dbb)}
+.empty-stage p{margin:0;color:#c7bbd1;font-size:13px;text-align:center}
+.negative-prompt textarea{margin-top:4px;min-height:52px;font-size:12px}
+.image-options{margin-bottom:14px}
+.job-actions{padding:12px 27px 16px;background:#16141b;border-top:1px solid var(--line)}
+.job-actions .status:not(:empty){min-height:0;margin:0 0 10px}
+.job-actions .engine{margin-top:12px;padding:0;border:0}
+@media(max-width:720px){
+  main{height:auto}
+  .editor{overflow:visible}
+  .editor-fields{overflow:visible;padding:24px 18px 0}
+  .stage{min-height:440px}
+  .job-actions{padding:12px 18px 16px}
+}

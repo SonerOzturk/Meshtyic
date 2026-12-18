@@ -69,13 +69,15 @@ def main():
             "CFBundleName": "Meshtyic",
             "CFBundleDisplayName": "Meshtyic",
             "CFBundleExecutable": "Meshtyic",
-            "CFBundleShortVersionString": "0.6.2",
-            "CFBundleVersion": "10",
+            "CFBundleIconFile": "Meshtyic.icns",
+            "CFBundleShortVersionString": "0.6.3",
+            "CFBundleVersion": "11",
             "LSMinimumSystemVersion": "12.0",
             "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True},
         }
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         shutil.copy2(ROOT / "macos/launch.sh", resources / "launch.sh")
+        shutil.copy2(ROOT / "macos/Meshtyic.icns", resources / "Meshtyic.icns")
         for name in PACKAGE:
             if name not in {"Meshtyic.cmd", "macos/build_app.py", "macos/launcher.m", "macos/launch.sh"}:
                 path = resources / "Payload" / name

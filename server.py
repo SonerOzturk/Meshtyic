@@ -17,8 +17,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from flask import Flask, abort, jsonify, request, send_file
 
 from engine import MODELS, QUALITY, color_mesh, generate_mesh
-from local_models import (TEXT_MODELS, add_checkpoint, download_model, registered_checkpoints, remove_text_weights,
-                          render_text, save_checkpoints, text_model_status)
+from local_models import (TEXT_DEFAULTS, TEXT_MODELS, TEXT_SAMPLERS, add_checkpoint, download_model,
+                          registered_checkpoints, remove_text_weights, render_text, save_checkpoints,
+                          text_model_status)
 from triposr_cpu import reorient_triposr
 from wonder3d_cpu import MODEL as AUTOMATIC_VIEWS
 
@@ -31,11 +32,11 @@ STANDALONE = ["Meshtyic.command", "Meshtyic.cmd", "standalone.py", "triposr_cpu.
 PACKAGE = [
     "server.py", "engine.py", "paint.py", "karsilastir.py", "requirements.txt", "README.md", "kur-mac.sh", "three-LICENSE.txt",
     "package.json", "package-lock.json", "web/viewer.js", "static/index.html",
-    "static/style.css", "static/viewer.js", "static/pafta.json",
+    "static/style.css", "static/viewer.js", "static/pafta.json", "static/meshtyic.png",
     "wonder3d_cpu.py", "wonder3d_worker.py", "requirements-wonder3d.txt",
     *STANDALONE,
 ]
-UPDATE = ["server.py", "engine.py", "paint.py", "karsilastir.py", "static/index.html", "static/style.css", "static/viewer.js", "static/pafta.json", "requirements.txt", "kur-mac.sh",
+UPDATE = ["server.py", "engine.py", "paint.py", "karsilastir.py", "static/index.html", "static/style.css", "static/viewer.js", "static/pafta.json", "static/meshtyic.png", "requirements.txt", "kur-mac.sh",
           "wonder3d_cpu.py", "wonder3d_worker.py", "requirements-wonder3d.txt", *STANDALONE]
 UPRIGHT_MODEL = "karakter-dik.glb"
 MODEL_NAMES = ("karakter-renkli.glb", "karakter.glb", UPRIGHT_MODEL)
@@ -190,6 +191,7 @@ def create_app(preview=False, text_enabled=True):
             engine = "text-image" if image_only else ("multiview" if len(inputs) > 1 else "standard") if model == "auto" else model
             dimensions = f"/{text_options['width']}x{text_options['height']}" if text_options else ""
             jobs[job_id] = {"state": "running", "message": "İşlem başlatılıyor…", "started_at": monotonic(),
+                            "workflow": "text-image" if image_only else "text" if prompt else "image",
                             "timing_key": f"{engine}/{quality}/{text_model if prompt else 'image'}{dimensions}", "measurements": {}}
         pool.submit(run, job_id, inputs, prompt, quality, source, model, upright, text_model, checkpoint, text_options, image_only)
         return jsonify(id=job_id), 202
@@ -342,20 +344,20 @@ def create_app(preview=False, text_enabled=True):
                     return jsonify(error="Listeden erişilebilir bir metin modeli seç."), 400
                 checkpoint = entry["path"]
             try:
-                text_options = {
-                    "width": int(request.form.get("width", "384")),
-                    "height": int(request.form.get("height", "384")),
-                    "steps": int(request.form.get("steps", "16")),
-                    "guidance_scale": float(request.form.get("guidance_scale", "7.5")),
-                    "seed": int(request.form.get("seed", "12345")),
-                }
-                if any(not 256 <= text_options[key] <= 768 or text_options[key] % 64 for key in ("width", "height")):
+                text_options = {key: type(default)(request.form.get(key, default))
+                                for key, default in TEXT_DEFAULTS.items()}
+                if any(not 256 <= text_options[key] <= 896 or text_options[key] % 64 for key in ("width", "height")):
                     raise ValueError
-                if not (1 <= text_options["steps"] <= 50 and 1 <= text_options["guidance_scale"] <= 15
+                if not (1 <= text_options["steps"] <= 75 and 1 <= text_options["guidance_scale"] <= 20
                         and 0 <= text_options["seed"] <= 4294967295):
                     raise ValueError
+                if (text_options["sampler"] not in TEXT_SAMPLERS and text_options["sampler"] != "model"
+                        or text_options["clip_skip"] not in (1, 2)
+                        or text_options["noise"] not in ("diffusionbee", "pytorch")
+                        or len(text_options["negative_prompt"]) > 800):
+                    raise ValueError
             except ValueError:
-                return jsonify(error="İmaj ayarlarını kontrol et. Çözünürlük 256–768 ve 64’ün katı olmalı."), 400
+                return jsonify(error="İmaj ayarlarını kontrol et. Boyutlar 256–896 arasında ve 64’ün katı olmalı."), 400
             if mode == "text-image":
                 return enqueue({}, prompt, quality, text_model=text_model, checkpoint=checkpoint,
                                text_options=text_options, image_only=True)
@@ -406,7 +408,7 @@ def create_app(preview=False, text_enabled=True):
         with lock:
             job_id = next(reversed(jobs), None)
             if job_id and jobs[job_id]["state"] != "done":
-                return jsonify(id=job_id)
+                return jsonify(id=job_id, state=jobs[job_id]["state"], workflow=jobs[job_id]["workflow"])
         if job_id and saved_image(job_id):
             return jsonify(id=job_id)
         entries = model_entries()
@@ -518,17 +520,17 @@ def create_app(preview=False, text_enabled=True):
 
     @app.get("/kurulum.zip")
     def installer():
-        return archived(PACKAGE, "Forma3D/", "Forma3D-Mac.zip")
+        return archived(PACKAGE, "Meshtyic/", "Meshtyic-Mac-kaynak.zip")
 
     @app.get("/guncelleme.zip")
     def update_bundle():
-        return archived(UPDATE, "", "Forma3D-Guncelleme.zip")
+        return archived(UPDATE, "", "Meshtyic-Guncelleme.zip")
 
     return app
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Forma 3D Studio")
+    parser = argparse.ArgumentParser(description="Meshtyic")
     parser.add_argument("--port", type=int, default=3000)
     parser.add_argument("--preview", action="store_true", help="Arayüzü üretim kapalı şekilde sun")
     parser.add_argument("--local-text", action="store_true", help="Yerel Stable Diffusion API'yi etkinleştir")

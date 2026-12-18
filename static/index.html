@@ -1,16 +1,18 @@
 <!doctype html>
 <html lang="tr">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101013"><title>Forma 3D Studio</title><link rel="stylesheet" href="/style.css"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101013"><title>Meshtyic</title><link rel="icon" href="/meshtyic.png" type="image/png"><link rel="stylesheet" href="/style.css"></head>
 <body>
-<header><a class="brand" href="/" aria-label="Forma 3D ana sayfa"><span class="brand-icon">◇</span><span>Forma<span class="brand-accent">3D</span></span></a><span class="top-label">STÜDYO</span><a class="setup" href="/kurulum.zip">↓ Mac için indir</a></header>
+<header><div class="brand"><img src="/meshtyic.png" width="38" height="38" alt=""><span>Meshtyic</span></div></header>
 <main>
 <aside class="editor">
-  <div class="intro"><h1>Model oluştur</h1><p>Karakterini 3D geometriye dönüştür.</p></div>
-  <div class="library" id="library" hidden>
+  <div class="editor-fields">
+  <div class="tabs" aria-label="Üretim türü"><button id="image-tab" type="button" aria-pressed="true">Görselden 3D</button><button id="text-tab" type="button" aria-pressed="false">Metinden 3D</button><button id="text-image-tab" type="button" aria-pressed="false">Metinden görsel</button></div>
+  <div class="intro"><h1 id="workflow-title">Görselden 3D</h1></div>
+  <details class="library" id="library" hidden>
+    <summary>Model kütüphanesi</summary>
     <div class="row-label"><label for="saved-model">Kayıtlı model</label><label class="sheet-link" for="import-glb">GLB aç<input id="import-glb" type="file" accept=".glb,model/gltf-binary"></label></div>
     <select id="saved-model"><option value="">Kayıtlı model seç</option></select>
-  </div>
-  <div class="tabs" aria-label="Üretim kaynağı"><button id="image-tab" type="button" aria-pressed="true">▧ &nbsp; Görsel</button><button id="text-tab" type="button" aria-pressed="false">≡ &nbsp; Metin</button></div>
+  </details>
   <form id="generator">
     <div id="image-form">
       <div class="row-label"><label for="front">Referans görselleri</label><label class="sheet-link" for="sheet">Pafta yükle<input id="sheet" type="file" accept="image/png,image/jpeg,image/webp"></label></div>
@@ -18,7 +20,7 @@
       <div class="extra"><label class="drop"><input id="left" type="file" accept="image/png,image/jpeg,image/webp"><strong id="left-label">＋ Profil</strong><small>İsteğe bağlı</small></label><label class="drop"><input id="back" type="file" accept="image/png,image/jpeg,image/webp"><strong id="back-label">＋ Arka</strong><small>İsteğe bağlı</small></label></div>
     </div>
     <div id="text-form" hidden>
-      <label for="prompt">Karakter tarifi</label><textarea id="prompt" maxlength="800" rows="7" placeholder="Örneğin, sarı yağmurluklu, büyük gözlü bir tilki…"></textarea>
+      <label for="prompt" id="prompt-label">Karakter tarifi</label><textarea id="prompt" maxlength="800" rows="4" placeholder="Örneğin, sarı yağmurluklu, büyük gözlü bir tilki…"></textarea>
       <section class="text-library" aria-label="Metin modeli kütüphanesi">
         <label for="text-model">Metinden görsel modeli</label>
         <select id="text-model"><option value="local-text">Stable Diffusion 1.5</option></select>
@@ -29,15 +31,23 @@
         <details id="checkpoint-manual"><summary>Safetensors dosya yolu ekle</summary><label for="checkpoint-path">Yerel SD 1.5 checkpoint yolu</label><input id="checkpoint-path" placeholder="/Users/…/model.safetensors"><button id="add-checkpoint" class="checkpoint-button" type="button">Listeye ekle</button></details>
       </section>
       <div class="image-options" aria-label="İmaj üretim ayarları">
-        <label>Genişlik<input id="image-width" type="number" value="384" min="256" max="768" step="64"></label>
-        <label>Yükseklik<input id="image-height" type="number" value="384" min="256" max="768" step="64"></label>
-        <label>Adım<input id="image-steps" type="number" value="16" min="1" max="50"></label>
-        <label>Rehberlik<input id="image-guidance" type="number" value="7.5" min="1" max="15" step="0.5"></label>
-        <label>Tohum<input id="image-seed" type="number" value="12345" min="0" max="4294967295"></label>
+        <label>Genişlik<input id="image-width" type="number" value="512" min="256" max="896" step="64"></label>
+        <label>Yükseklik<input id="image-height" type="number" value="512" min="256" max="896" step="64"></label>
+        <label>Adım<input id="image-steps" type="number" value="25" min="1" max="75"></label>
+        <label>CFG<input id="image-guidance" type="number" value="7.5" min="1" max="20" step="any"></label>
+        <label>Seed<input id="image-seed" type="number" value="12345" min="0" max="4294967295"></label>
+        <label>Sampler<select id="image-sampler">
+          <option value="karras">DPM++ 2M Karras</option><option value="euler">Euler</option>
+          <option value="euler-a">Euler a</option><option value="ddim">DDIM</option>
+          <option value="lmsd">LMS</option><option value="pndm">PNDM</option>
+          <option value="model">Model varsayılanı</option>
+        </select></label>
+        <label>CLIP Skip<select id="image-clip-skip"><option value="1">1</option><option value="2">2</option></select></label>
+        <label>Seed yöntemi<select id="image-noise"><option value="diffusionbee">DiffusionBee</option><option value="pytorch">PyTorch</option></select></label>
+        <label class="negative-prompt">Negatif prompt<textarea id="image-negative" maxlength="800" rows="2"></textarea></label>
       </div>
-      <button id="generate-image" class="paint-button" type="button">İmaj üret</button>
     </div>
-    <div class="model-choice"><label for="generation-model">Yapay zekâ modeli</label>
+    <div class="model-choice" id="geometry-model"><label for="generation-model">3D modeli</label>
       <select id="generation-model" aria-describedby="model-hint">
         <option value="auto">Otomatik</option>
         <option value="multiview">2mv · Çok açılı</option>
@@ -53,28 +63,32 @@
         <button id="download-weights" type="button">3D modelini indir</button>
       </div>
     </div>
-    <div class="settings"><div><span>Ayrıntı</span><small>Geometri çözünürlüğü</small></div><select id="quality" aria-label="Geometri çözünürlüğü"><option value="draft">Taslak</option><option value="balanced" selected>Dengeli</option><option value="detail">Detaylı</option></select></div>
-    <button class="primary" id="generate" type="submit">✦ &nbsp; 3D model üret</button>
-    <button class="paint-button" id="paint" type="button" hidden>Paftadan renklendir</button>
-    <p class="status" id="status" aria-live="polite"></p>
-    <section class="job-progress" id="job-progress" aria-label="İşlem ilerlemesi" hidden>
-      <div class="progress-header"><span id="progress-stage">İşlem sürüyor</span><strong id="progress-percent"></strong></div>
-      <progress id="progress-bar" max="100" aria-label="Mevcut aşama ilerlemesi"></progress>
-      <div class="progress-time"><span id="progress-elapsed"></span><span id="progress-remaining"></span></div>
-    </section>
+    <div class="settings" id="geometry-quality"><div><span>Ayrıntı</span><small>Geometri çözünürlüğü</small></div><select id="quality" aria-label="Geometri çözünürlüğü"><option value="draft">Taslak</option><option value="balanced" selected>Dengeli</option><option value="detail">Detaylı</option></select></div>
     <figure class="generated-sheet" id="generated-sheet" hidden>
       <figcaption><span>Üretilen pafta</span><a id="sheet-download" download="pafta.png">PNG indir</a></figcaption>
       <img id="sheet-image" alt="Üretilen karakterin ön, profil ve arka görünümleri">
       <div class="sheet-views"><span>Ön</span><span>Profil</span><span>Arka</span></div>
     </figure>
   </form>
-  <div class="engine"><span class="engine-dot"></span><span id="engine-label">Motor bilgisi yükleniyor</span></div>
+  </div>
+  <div class="job-actions">
+      <p class="status" id="status" aria-live="polite"></p>
+      <section class="job-progress" id="job-progress" aria-label="İşlem ilerlemesi" hidden>
+        <div class="progress-header"><span id="progress-stage">İşlem sürüyor</span><strong id="progress-percent"></strong></div>
+        <progress id="progress-bar" max="100" aria-label="Mevcut aşama ilerlemesi"></progress>
+        <div class="progress-time"><span id="progress-elapsed"></span><span id="progress-remaining"></span></div>
+      </section>
+      <button class="primary" id="generate" type="submit" form="generator">3D model üret</button>
+      <button class="paint-button" id="paint" type="button" hidden>Paftadan renklendir</button>
+      <div class="engine"><span class="engine-dot"></span><span id="engine-label">Motor bilgisi yükleniyor</span></div>
+  </div>
 </aside>
-<section class="stage" aria-label="3D model görüntüleyici">
-  <div class="stage-top"><div><div class="stage-kicker">3D ÖNİZLEME</div><h2 id="model-title">Stüdyo örneği</h2></div><div class="model-actions"><button type="button" class="download" id="upright" title="Eski TripoSR GLB’sini dik konumda yeni bir dosyaya kaydet" hidden>TripoSR’ı dikleştir</button><a id="download" class="download" hidden download>↓ GLB indir</a><button id="delete-saved" type="button" hidden>Modeli sil</button></div></div>
-  <div id="viewport"></div>
+<section class="stage" id="stage" aria-label="Önizleme">
+  <div class="stage-top"><div><h2 id="model-title">3D önizleme</h2></div><div class="model-actions"><a id="download" class="download" hidden download>↓ GLB indir</a><button id="delete-saved" type="button" hidden>Modeli sil</button></div></div>
+  <div id="viewport" hidden></div>
+  <div class="empty-stage" id="empty-stage"><img src="/meshtyic.png" width="80" height="80" alt=""><p id="empty-message">Üretimden sonra model burada görünür.</p></div>
   <div id="image-viewer" hidden><img id="rendered-image" alt="Metinden üretilen imaj"></div>
-  <div class="stage-bottom"><span id="viewport-tip">Sürükle ve döndür · Kaydır ve yakınlaş</span><button type="button" id="reset" title="Kamerayı sıfırla" aria-label="Kamerayı sıfırla">⟲</button></div>
+  <div class="stage-bottom" id="stage-controls" hidden><span id="viewport-tip">Sürükle ve döndür · Kaydır ve yakınlaş</span><button type="button" id="reset" title="Kamerayı sıfırla" aria-label="Kamerayı sıfırla">⟲</button></div>
 </section>
 </main>
 <dialog id="delete-dialog" aria-labelledby="delete-heading">

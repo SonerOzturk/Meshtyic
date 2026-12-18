@@ -303,9 +303,17 @@ function replaceModel(next) {
 }
 
 async function json(url, options) {
-  const response = await fetch(url, options);
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'İstek tamamlanamadı.');
+  let response;
+  try { response = await fetch(url, options); }
+  catch { throw Object.assign(new Error('Yerel sunucuya şu anda ulaşılamıyor.'), { retryable: true }); }
+  let result;
+  try { result = await response.json(); }
+  catch {
+    throw Object.assign(new Error('Yerel sunucunun yanıtı okunamadı.'), { retryable: response.ok || response.status >= 500 });
+  }
+  if (!response.ok) {
+    throw Object.assign(new Error(result.error || 'İstek tamamlanamadı.'), { retryable: response.status >= 500 });
+  }
   return result;
 }
 
@@ -417,8 +425,19 @@ async function refreshLibrary() {
 }
 
 async function followJob(id) {
+  let missed = 0;
   while (true) {
-    const job = await json('/api/jobs/' + id);
+    let job;
+    try {
+      job = await json('/api/jobs/' + id);
+      missed = 0;
+    } catch (error) {
+      if (!error.retryable) throw error;
+      if (++missed > 6) throw new Error('Üretim durumu okunamadı. Uygulamayı yeniden açtığında mevcut iş tekrar sorgulanır.');
+      report('Üretim durumu yeniden sorgulanıyor…');
+      await new Promise(resolve => setTimeout(resolve, 2400));
+      continue;
+    }
     drawProgress(job);
     if (job.state === 'error') throw new Error(job.message + ' ' + times(job));
     if (job.state === 'done') {
@@ -457,7 +476,7 @@ async function followJob(id) {
       try {
         await showModel(job.model);
         report(job.message + ' ' + times(job));
-      } catch { report('GLB hazır. Tarayıcı önizlemeyi açamadı. ' + times(job), true); }
+      } catch { report('GLB hazır. 3D önizleme açılamadı. ' + times(job), true); }
       return;
     }
     report(job.message);
